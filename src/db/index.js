@@ -1,0 +1,1027 @@
+import Dexie from 'dexie'
+import { distributeDiscount, lineProfit } from '../lib/units'
+
+/**
+ * Local date as YYYY-MM-DD, or null for an invalid date.
+ */
+const toDayKey = (value) => {
+  const date = new Date(value)
+
+  if (Number.isNaN(date.getTime())) {
+    return null
+  }
+
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+
+  return `${year}-${month}-${day}`
+}
+
+class PharmaProDB extends Dexie {
+  constructor() {
+    super('pharmapro')
+
+    this.version(1).stores({
+      products: 'id, name, sku, category, updated_at',
+      batches: 'id, product_id, batch_number, expiry_date',
+      sales: 'id, created_at, synced',
+      cart: 'id',
+      syncQueue: '++id, status, table, action, timestamp',
+      settings: 'key',
+      profiles: 'id, role_id',
+    })
+
+    this.version(2).stores({
+      products: 'id, name, sku, category, updated_at',
+      batches: 'id, product_id, batch_number, expiry_date',
+      sales: 'id, created_at, synced',
+      cart: 'id',
+      syncQueue: '++id, status, table, action, timestamp',
+      settings: 'key',
+      profiles: 'id, role_id',
+      accounts: 'id, category, name, status',
+      vouchers: 'id, account_id, type, created_at',
+    })
+
+    this.version(3).stores({
+      products: 'id, name, sku, category, updated_at',
+      batches: 'id, product_id, batch_number, expiry_date',
+      sales: 'id, created_at, synced',
+      cart: 'id',
+      syncQueue: '++id, status, table, action, timestamp',
+      settings: 'key',
+      profiles: 'id, role_id',
+      accounts: 'id, category, name, status',
+      vouchers: 'id, account_id, type, created_at',
+      daily: 'id, day',
+    })
+
+    this.version(4).stores({
+      products: 'id, name, sku, category, updated_at',
+      batches: 'id, product_id, batch_number, expiry_date',
+      sales: 'id, created_at, synced',
+      cart: 'id',
+      syncQueue: '++id, status, table, action, timestamp',
+      settings: 'key',
+      profiles: 'id, role_id',
+      accounts: 'id, category, name, status',
+      vouchers: 'id, account_id, type, created_at',
+      daily: 'id, day',
+      purchases: 'id, supplier_id, created_at',
+    })
+
+    this.syncQueue = this.table('syncQueue')
+    this.products = this.table('products')
+    this.batches = this.table('batches')
+    this.accounts = this.table('accounts')
+    this.vouchers = this.table('vouchers')
+    this.daily = this.table('daily')
+    this.purchases = this.table('purchases')
+  }
+
+  async computeTotalStock(productId) {
+    return (await this.batches.where('product_id').equals(productId).toArray()).reduce(
+      (sum, b) => sum + (b.quantity || 0),
+      0,
+    )
+  }
+
+  async computeNearestExpiry(productId) {
+    const inStock = await this.batches
+      .where('product_id')
+      .equals(productId)
+      .filter((b) => b.quantity > 0)
+      .toArray()
+
+    if (inStock.length === 0) {
+      return null
+    }
+
+    return inStock.map((b) => b.expiry_date).sort((a, b) => new Date(a) - new Date(b))[0]
+  }
+
+  /**
+   * Records a change for a later sync. Sync is off, so the queue only accumulates.
+   */
+  async enqueue(table, action, payload) {
+    return this.syncQueue.add({
+      table,
+      action,
+      payload,
+      status: 'pending',
+      retries: 0,
+      timestamp: new Date().toISOString(),
+    })
+  }
+
+  async addProduct(data) {
+    const now = new Date().toISOString()
+    const id = data.id || crypto.randomUUID()
+
+    const product = {
+      id,
+      name: data.name,
+      sku: data.sku,
+      scientific: data.scientific || '',
+      barcode: data.barcode || '',
+      category: data.category || 'General',
+      shelf: data.shelf || '',
+      rx: !!data.rx,
+      price: Number(data.price || 0),
+      cost: data.cost ? Number(data.cost) : null,
+      pack_strips: Number(data.pack_strips) || 0,
+      pack_pills: Number(data.pack_pills) || 0,
+      supplier: data.supplier || '',
+      low_stock_threshold: Number(data.low_stock_threshold || 2),
+      created_at: now,
+      updated_at: now,
+    }
+
+    await this.products.put(product)
+    await this.enqueue('products', 'UPSERT', product)
+
+    return id
+  }
+
+  async updateProduct(productId, data) {
+    const existing = await this.products.get(productId)
+
+    if (!existing) {
+      throw new Error('الصنف غير موجود في المخزون المحلي.')
+    }
+
+    const updated = {
+      ...existing,
+      name: data.name,
+      sku: data.sku,
+      scientific: data.scientific || '',
+      barcode: data.barcode || '',
+      category: data.category || 'General',
+      shelf: data.shelf || '',
+      rx: !!data.rx,
+      price: Number(data.price || 0),
+      cost: data.cost ? Number(data.cost) : null,
+      pack_strips: Number(data.pack_strips) || 0,
+      pack_pills: Number(data.pack_pills) || 0,
+      supplier: data.supplier || existing.supplier || '',
+      low_stock_threshold: Number(data.low_stock_threshold || 2),
+      updated_at: new Date().toISOString(),
+    }
+
+    await this.products.put(updated)
+    await this.enqueue('products', 'UPSERT', updated)
+
+    return updated
+  }
+
+  /**
+   * Adds a batch to a product; quantity is in packs.
+   */
+  async addBatch({
+    product_id: productId,
+    batch_number: batchNumber,
+    quantity,
+    expiry_date: expiryDate,
+    cost_per_unit: costPerUnit,
+    price_per_unit: pricePerUnit,
+  }) {
+    const id = crypto.randomUUID()
+
+    const batch = {
+      id,
+      product_id: productId,
+      batch_number: batchNumber,
+      quantity: Number(quantity || 0),
+      cost_per_unit: costPerUnit ? Number(costPerUnit) : null,
+      price_per_unit: pricePerUnit ? Number(pricePerUnit) : null,
+      expiry_date: expiryDate,
+      received_at: new Date().toISOString(),
+    }
+
+    await this.batches.put(batch)
+    await this.enqueue('batches', 'UPSERT', batch)
+
+    return id
+  }
+
+  /**
+   * Sets a batch's quantity after a stock count.
+   */
+  async adjustBatch(batchId, quantity) {
+    const batch = await this.batches.get(batchId)
+
+    if (!batch) {
+      throw new Error('Batch not found')
+    }
+
+    const updated = {
+      ...batch,
+      quantity: Number(quantity),
+    }
+
+    await this.batches.put(updated)
+
+    await this.enqueue('batches', 'UPDATE', {
+      id: batchId,
+      quantity,
+    })
+
+    return updated
+  }
+
+  /**
+   * Deletes a product and all its batches.
+   */
+  async deleteProduct(productId) {
+    const batches = await this.batches.where('product_id').equals(productId).toArray()
+    await this.batches.bulkDelete(batches.map((b) => b.id))
+    await this.products.delete(productId)
+
+    await this.enqueue('products', 'DELETE', {
+      id: productId,
+    })
+  }
+
+  /**
+   * Clears local data. Settings survive unless keepSettings is false.
+   */
+  async resetLocalData({ keepSettings = true } = {}) {
+    const preserved = keepSettings ? await this.settings.toArray() : []
+
+    await this.transaction(
+      'rw',
+      this.products,
+      this.batches,
+      this.sales,
+      this.cart,
+      this.syncQueue,
+      this.accounts,
+      this.vouchers,
+      this.settings,
+      async () => {
+        await this.products.clear()
+        await this.batches.clear()
+        await this.sales.clear()
+        await this.cart.clear()
+        await this.syncQueue.clear()
+        await this.accounts.clear()
+        await this.vouchers.clear()
+
+        if (!keepSettings) {
+          await this.settings.clear()
+        }
+      },
+    )
+
+    if (keepSettings) {
+      await this.settings.bulkPut(preserved)
+    }
+
+    console.log('[db] Local data reset complete.')
+  }
+
+  /**
+   * Creates a supplier, customer or insurance account.
+   */
+  async addAccount(data) {
+    const id = data.id || crypto.randomUUID()
+
+    const account = {
+      id,
+      category: data.category || 'supplier',
+      name: data.name,
+      code: data.code || '',
+      sublabel: data.sublabel || '',
+      debt_type: data.debt_type || 'payable',
+      balance: Number(data.balance || 0),
+      credit: Number(data.credit || 0),
+      opening_balance: Number(data.balance || 0),
+      opening_credit: Number(data.credit || 0),
+      status: data.status || 'open',
+      detail: data.detail || '',
+      due_date: data.due_date || null,
+      last_payment: data.last_payment || null,
+      created_at: new Date().toISOString(),
+    }
+
+    await this.accounts.put(account)
+
+    return id
+  }
+
+  async updateAccount(accountId, patch) {
+    const existing = await this.accounts.get(accountId)
+
+    if (!existing) {
+      throw new Error('الحساب غير موجود')
+    }
+
+    const updated = {
+      ...existing,
+      name: String(patch.name ?? existing.name).trim() || existing.name,
+      code: patch.code ?? existing.code,
+      sublabel: patch.sublabel ?? existing.sublabel,
+      detail: patch.detail ?? existing.detail,
+      due_date: patch.due_date ?? existing.due_date,
+      updated_at: new Date().toISOString(),
+    }
+
+    await this.accounts.put(updated)
+
+    return updated
+  }
+
+  /**
+   * Records a payment or receipt and updates the account balance. A payment larger than
+   * the balance leaves the rest as credit with the supplier.
+   */
+  async recordVoucher({ account_id: accountId, type, amount, method = 'نقدي', note = '' }) {
+    const account = await this.accounts.get(accountId)
+
+    if (!account) {
+      throw new Error('الحساب غير موجود')
+    }
+
+    const id = crypto.randomUUID()
+    const now = new Date().toISOString()
+    const value = Number(amount || 0)
+    let _123 = Number(account.balance || 0)
+    let credit = Number(account.credit || 0)
+    let creditAdded = 0
+
+    if (type === 'payment') {
+      if (value <= _123) {
+        _123 -= value
+      } else {
+        creditAdded = value - _123
+        credit += creditAdded
+        _123 = 0
+      }
+    } else {
+      _123 = Math.max(0, _123 - value)
+    }
+
+    const updatedAccount = {
+      ...account,
+      balance: _123,
+      credit,
+      last_payment: value,
+    }
+
+    if (_123 <= 0) {
+      updatedAccount.status = credit > 0 ? 'credit' : 'cleared'
+    }
+
+    await this.accounts.put(updatedAccount)
+
+    const voucher = {
+      id,
+      account_id: accountId,
+      type,
+      amount: value,
+      method,
+      note: note || account.name,
+      credit_added: creditAdded,
+      created_at: now,
+    }
+
+    await this.vouchers.put(voucher)
+
+    return voucher
+  }
+
+  /**
+   * Records a supplier invoice: uses the supplier's credit first, then the amount paid now,
+   * and adds what remains to the balance. It does not change stock.
+   */
+  async addPurchase({
+    supplier_id: supplierId,
+    items,
+    total,
+    paid = 0,
+    method = 'نقدي',
+    note = '',
+  }) {
+    const account = await this.accounts.get(supplierId)
+
+    if (!account) {
+      throw new Error('المورد غير موجود')
+    }
+
+    const now = new Date().toISOString()
+    const purchaseId = crypto.randomUUID()
+    const _137 = Number(total || 0)
+    const paidNow = Math.max(0, Number(paid || 0))
+    const availableCredit = Number(account.credit || 0)
+    const creditUsed = Math.min(availableCredit, _137)
+    const afterCredit = _137 - creditUsed
+    const remaining = afterCredit - paidNow
+
+    const lines = (items || []).map((it) => ({
+      product_id: it.product_id,
+      name: it.name,
+      quantity: Number(it.quantity || 0),
+      unit_cost: Number(it.unit_cost || 0),
+    }))
+
+    const purchase = {
+      id: purchaseId,
+      supplier_id: supplierId,
+      supplier_name: account.name,
+      items: lines.map(({ product_id: productId, name, quantity, unit_cost: unitCost }) => ({
+        product_id: productId,
+        name,
+        quantity,
+        unit_cost: unitCost,
+      })),
+      total: _137,
+      credit_used: creditUsed,
+      paid: Math.min(paidNow, afterCredit),
+      status: remaining <= 0 ? 'paid' : creditUsed > 0 || paidNow > 0 ? 'partial' : 'owed',
+      note: note || `فاتورة شراء ${account.name}`,
+      created_at: now,
+      synced: false,
+    }
+
+    await this.transaction(
+      'rw',
+      this.purchases,
+      this.accounts,
+      this.vouchers,
+      this.syncQueue,
+      async () => {
+        await this.purchases.put(purchase)
+        await this.enqueue('purchases', 'INSERT', purchase)
+        const newCredit = availableCredit - creditUsed
+        const newBalance = Number(account.balance || 0) + afterCredit
+
+        await this.accounts.put({
+          ...account,
+          credit: newCredit,
+          balance: newBalance,
+          status: newBalance > 0 ? 'open' : newCredit > 0 ? 'credit' : 'cleared',
+        })
+
+        if (paidNow > 0) {
+          await this.recordVoucher({
+            account_id: supplierId,
+            type: 'payment',
+            amount: paidNow,
+            method,
+            note:
+              purchase.status === 'paid'
+                ? `سداد كامل لفاتورة الشراء ${note || ''}`.trim()
+                : `دفعة جزئية مقابل فاتورة شراء ${note || ''}`.trim(),
+          })
+        }
+      },
+    )
+
+    return purchase
+  }
+
+  /**
+   * Recalculates an account from its purchases and vouchers in date order.
+   */
+  async _replayEvents(accountId) {
+    const [purchases, vouchers] = await Promise.all([
+      this.purchases.where('supplier_id').equals(accountId).toArray(),
+      this.vouchers.where('account_id').equals(accountId).toArray(),
+    ])
+
+    const events = [
+      ...purchases.map((p) => ({
+        kind: 'purchase',
+        at: p.created_at || '',
+        total: Number(p.total || 0),
+      })),
+      ...vouchers.map((v) => ({
+        kind: 'voucher',
+        at: v.created_at || '',
+        amount: Number(v.amount || 0),
+      })),
+    ].sort((a, b) => String(a.at).localeCompare(String(b.at)))
+
+    let balance = 0
+    let credit = 0
+    let lastPayment = 0
+
+    for (const event of events) {
+      if (event.kind === 'purchase') {
+        const used = Math.min(credit, event.total)
+        credit -= used
+        balance += event.total - used
+      } else {
+        if (event.amount <= balance) {
+          balance -= event.amount
+        } else {
+          credit += event.amount - balance
+          balance = 0
+        }
+        lastPayment = event.amount
+      }
+    }
+
+    return {
+      balance,
+      credit,
+      last_payment: lastPayment,
+    }
+  }
+
+  /**
+   * Older accounts have no opening balance; derives it from the current balance.
+   */
+  async _ensureOpening(accountId) {
+    const account = await this.accounts.get(accountId)
+
+    if (!account) {
+      return account
+    }
+
+    if (account.opening_balance === undefined || account.opening_credit === undefined) {
+      const replayed = await this._replayEvents(accountId)
+      const updated = {
+        ...account,
+        opening_balance: Number(account.balance || 0) - replayed.balance,
+        opening_credit: Number(account.credit || 0) - replayed.credit,
+      }
+      await this.accounts.put(updated)
+      return updated
+    }
+
+    return account
+  }
+
+  /**
+   * Rebuilds an account's balance after one of its records was edited or deleted.
+   */
+  async recomputeAccount(accountId) {
+    const account = await this.accounts.get(accountId)
+
+    if (!account) {
+      return
+    }
+
+    const replayed = await this._replayEvents(accountId)
+    let balance = Number(account.opening_balance ?? 0) + replayed.balance
+    let credit = Number(account.opening_credit ?? 0) + replayed.credit
+    balance = Math.max(0, balance)
+    credit = Math.max(0, credit)
+
+    const updated = {
+      ...account,
+      balance,
+      credit,
+      last_payment: replayed.last_payment,
+    }
+
+    updated.status = balance > 0 ? 'open' : credit > 0 ? 'credit' : 'cleared'
+    await this.accounts.put(updated)
+
+    return updated
+  }
+
+  async updateVoucher(voucherId, { amount, method, note }) {
+    const voucher = await this.vouchers.get(voucherId)
+
+    if (!voucher) {
+      throw new Error('السند غير موجود')
+    }
+
+    await this._ensureOpening(voucher.account_id)
+    const newAmount = Number(amount ?? voucher.amount ?? 0)
+
+    const updated = {
+      ...voucher,
+      amount: Math.max(0, newAmount),
+      method: method || voucher.method || 'نقدي',
+      note: note != null && String(note).trim() !== '' ? String(note).trim() : voucher.note,
+    }
+
+    await this.vouchers.put(updated)
+    await this.recomputeAccount(voucher.account_id)
+
+    return updated
+  }
+
+  async deleteVoucher(voucherId) {
+    const voucher = await this.vouchers.get(voucherId)
+
+    if (!voucher) {
+      throw new Error('السند غير موجود')
+    }
+
+    await this._ensureOpening(voucher.account_id)
+    await this.vouchers.delete(voucherId)
+    await this.recomputeAccount(voucher.account_id)
+
+    return voucher
+  }
+
+  async updatePurchaseAmount(purchaseId, total) {
+    const purchase = await this.purchases.get(purchaseId)
+
+    if (!purchase) {
+      throw new Error('الفاتورة غير موجودة')
+    }
+
+    await this._ensureOpening(purchase.supplier_id)
+    const newTotal = Math.max(0, Number(total ?? purchase.total ?? 0))
+
+    const status =
+      newTotal - Number(purchase.credit_used || 0) - Number(purchase.paid || 0) <= 0
+        ? 'paid'
+        : Number(purchase.credit_used || 0) > 0 || Number(purchase.paid || 0) > 0
+          ? 'partial'
+          : 'owed'
+
+    await this.purchases.put({
+      ...purchase,
+      total: newTotal,
+      status,
+    })
+
+    await this.recomputeAccount(purchase.supplier_id)
+
+    return {
+      ...purchase,
+      total: newTotal,
+      status,
+    }
+  }
+
+  /**
+   * Closes the open day when the date changes, saving its totals, and opens today.
+   */
+  async rollDay() {
+    const today = toDayKey(new Date())
+
+    if (!today) {
+      return {
+        rolled: false,
+        day: null,
+      }
+    }
+
+    const open = await this.daily.get('open')
+
+    if (open && open.day === today) {
+      return {
+        rolled: false,
+        day: today,
+      }
+    }
+
+    return this.transaction('rw', this.daily, this.sales, async () => {
+      if (open) {
+        const daySales = await this.sales
+          .filter((s) => toDayKey(new Date(s.created_at)) === open.day)
+          .toArray()
+        const revenue = daySales.reduce((sum, s) => sum + Number(s.total || 0), 0)
+        const profit = daySales.reduce((sum, s) => {
+          for (const item of s.items || []) {
+            sum += lineProfit(item, null)
+          }
+
+          return sum
+        }, 0)
+        await this.daily.put({
+          id: open.day,
+          day: open.day,
+          revenue,
+          profit,
+          count: daySales.length,
+          closed_at: new Date().toISOString(),
+        })
+      }
+
+      await this.daily.put({
+        id: 'open',
+        day: today,
+        revenue: 0,
+        count: 0,
+        opened_at: new Date().toISOString(),
+      })
+
+      return {
+        rolled: true,
+        day: today,
+      }
+    })
+  }
+
+  /**
+   * Totals shown on the accounts and settings pages.
+   */
+  async computeFinancialSnapshot() {
+    const [accounts, sales, vouchers, opening] = await Promise.all([
+      this.accounts.toArray(),
+      this.sales.toArray(),
+      this.vouchers.toArray(),
+      this.settings.get('cash-opening'),
+    ])
+
+    const payables = accounts
+      .filter((a) => a.debt_type === 'payable')
+      .reduce((sum, a) => sum + Number(a.balance || 0), 0)
+
+    const receivables = accounts
+      .filter((a) => a.debt_type === 'receivable')
+      .reduce((sum, a) => sum + Number(a.balance || 0), 0)
+
+    const credits = accounts
+      .filter((a) => a.debt_type === 'payable')
+      .reduce((sum, a) => sum + Number(a.credit || 0), 0)
+
+    const salesTotal = sales.reduce((sum, s) => sum + Number(s.total || 0), 0)
+
+    const receipts = vouchers
+      .filter((v) => v.type === 'receipt')
+      .reduce((sum, v) => sum + Number(v.amount || 0), 0)
+
+    const _209 = vouchers
+      .filter((v) => v.type === 'payment')
+      .reduce((sum, v) => sum + Number(v.amount || 0), 0)
+
+    const cash = Number(opening?.value ?? 0) + salesTotal + receipts - _209
+
+    return {
+      payables,
+      receivables,
+      credits,
+      cash,
+    }
+  }
+
+  /**
+   * Takes the sold quantities out of stock, from the chosen batch or else from the earliest
+   * expiry first, then saves the sale.
+   */
+  async executeOfflineSale({
+    items,
+    subtotal,
+    tax,
+    total,
+    discount = 0,
+    cashierId,
+    prescriptionId,
+  }) {
+    const now = new Date().toISOString()
+    const saleId = crypto.randomUUID()
+    const _237 = []
+
+    for (const item of items) {
+      if (item.batch_id) {
+        const chosen = await this.batches.get(item.batch_id)
+        if (!chosen) {
+          throw new Error(`الدفعة المختارة للصنف «${item.name}» غير موجودة.`)
+        }
+        if (chosen.product_id !== item.product_id) {
+          throw new Error(`الدفعة المختارة لا تخص الصنف «${item.name}».`)
+        }
+        const needed = Number(item.quantity) * (Number(item.pack_per_unit) || 1)
+        const inBatch = Math.max(0, Math.floor(Number(chosen.quantity) || 0))
+        if (inBatch < needed) {
+          throw new Error(
+            `الكمية المتاحة من الدفعة «${chosen.batch_number}» (${inBatch} علبة) أقل من المطلوب للصنف «${item.name}». اختر دفعة أخرى أو قلّل الكمية.`,
+          )
+        }
+        await this.batches.update(chosen.id, {
+          quantity: inBatch - needed,
+        })
+        _237.push({
+          batch_id: chosen.id,
+          quantity: needed,
+        })
+        continue
+      }
+      const available = await this.batches
+        .where('product_id')
+        .equals(item.product_id)
+        .filter((b) => b.quantity > 0)
+        .sortBy('expiry_date')
+      let toSell = Number(item.quantity) * (Number(item.pack_per_unit) || 1)
+      for (const batch of available) {
+        if (toSell <= 0) {
+          break
+        }
+        const take = Math.min(batch.quantity, toSell)
+        await this.batches.update(batch.id, {
+          quantity: batch.quantity - take,
+        })
+        _237.push({
+          batch_id: batch.id,
+          quantity: take,
+        })
+        toSell -= take
+      }
+      if (toSell > 0) {
+        throw new Error(`Insufficient stock for product: ${item.name}`)
+      }
+    }
+
+    const sale = {
+      id: saleId,
+      cashier_id: cashierId,
+      prescription_id: prescriptionId || null,
+      items: items.map((it) => ({
+        ...it,
+        batch_id: it.batch_id || null,
+      })),
+      subtotal,
+      tax,
+      discount: Math.max(0, Number(discount) || 0),
+      total,
+      created_at: now,
+      synced: false,
+    }
+
+    await this.sales.add(sale)
+
+    await this.enqueue('sales', 'INSERT', {
+      ...sale,
+      deducted: _237,
+    })
+
+    return sale
+  }
+
+  /**
+   * Edits a saved sale and moves stock by the difference between the old and new items.
+   */
+  async updateSale(saleId, { items, subtotal, tax = 0, total }) {
+    const existing = await this.sales.get(saleId)
+
+    if (!existing) {
+      throw new Error('الفاتورة غير موجودة')
+    }
+
+    const now = new Date().toISOString()
+
+    const packsByProduct = (list) =>
+      (list || []).reduce((acc, it) => {
+        acc[it.product_id] =
+          (acc[it.product_id] || 0) + Number(it.quantity || 0) * (Number(it.pack_per_unit) || 1)
+
+        return acc
+      }, {})
+
+    const before = packsByProduct(existing.items || [])
+    const _258 = packsByProduct(items)
+    const productIds = new Set([...Object.keys(before), ...Object.keys(_258)])
+    const deducted = []
+
+    for (const productId of productIds) {
+      const diff = (_258[productId] || 0) - (before[productId] || 0)
+      if (diff !== 0) {
+        if (diff > 0) {
+          const available = await this.batches
+            .where('product_id')
+            .equals(productId)
+            .filter((b) => b.quantity > 0)
+            .sortBy('expiry_date')
+          let toDeduct = diff
+          for (const batch of available) {
+            if (toDeduct <= 0) {
+              break
+            }
+            const take = Math.min(batch.quantity, toDeduct)
+            await this.batches.update(batch.id, {
+              quantity: batch.quantity - take,
+            })
+            deducted.push({
+              batch_id: batch.id,
+              quantity: take,
+            })
+            toDeduct -= take
+          }
+          if (toDeduct > 0) {
+            throw new Error(`كمية غير كافية بالمخزون للمنتج: ${productId}`)
+          }
+        } else {
+          const toReturn = -diff
+          const batches = await this.batches
+            .where('product_id')
+            .equals(productId)
+            .sortBy('expiry_date')
+          if (batches.length > 0) {
+            await this.batches.update(batches[0].id, {
+              quantity: Number(batches[0].quantity || 0) + toReturn,
+            })
+          } else {
+            await this.batches.add({
+              id: `ret-${Date.now().toString(36)}-${productId.slice(0, 6)}`,
+              product_id: productId,
+              batch_number: `RET-${Date.now().toString().slice(-6)}`,
+              quantity: toReturn,
+              expiry_date: '2099-12-31',
+              received_at: now,
+            })
+          }
+        }
+      }
+    }
+
+    const finalTotal = Number(total || 0)
+
+    const distributed = distributeDiscount(
+      (items || []).map((it) => ({
+        ...it,
+        discount: 0,
+      })),
+      finalTotal,
+    )
+
+    const grossSubtotal = distributed.subtotal
+    const finalItems = distributed.items
+    const discount = Math.max(0, grossSubtotal - finalTotal)
+
+    const updated = {
+      ...existing,
+      items: finalItems,
+      subtotal: grossSubtotal,
+      tax: tax || 0,
+      discount,
+      total: finalTotal,
+      updated_at: now,
+      synced: false,
+    }
+
+    await this.sales.put(updated)
+
+    await this.enqueue('sales', 'UPSERT', {
+      ...updated,
+      deducted,
+    })
+
+    return updated
+  }
+
+  /**
+   * Every table as one JSON-ready object, for the backup file.
+   */
+  async exportAllData() {
+    const data = {
+      app: 'pharmapro',
+      version: 1,
+      exported_at: new Date().toISOString(),
+      tables: {},
+    }
+
+    for (const table of this.tables) {
+      const tableName = table.name
+      const rows = await table.toArray()
+      const isSettings = tableName === 'settings'
+      data.tables[tableName] = rows.map((row) =>
+        isSettings
+          ? {
+              ...row,
+              __key: row.key,
+            }
+          : {
+              ...row,
+            },
+      )
+    }
+
+    return data
+  }
+
+  /**
+   * Replaces everything on this device with the data in a backup.
+   */
+  async importAllData(data) {
+    if (!data || !data.tables || typeof data.tables != 'object') {
+      throw new Error('ملف الاستيراد تالف أو غير صالح')
+    }
+
+    await this.transaction('rw', this.tables, async () => {
+      for (const table of this.tables) {
+        const rows = data.tables[table.name]
+        if (!Array.isArray(rows)) {
+          await table.clear()
+          continue
+        }
+        if (table.name === 'settings') {
+          const restored = rows.map(({ __key, ...row }) => ({
+            ...row,
+            key: row.key ?? __key,
+          }))
+          await table.clear()
+          if (restored.length > 0) {
+            await table.bulkPut(restored)
+          }
+          continue
+        }
+        await table.clear()
+        if (rows.length > 0) {
+          await table.bulkPut(rows.map(({ __key, ...row }) => row))
+        }
+      }
+    })
+  }
+}
+
+export const db = new PharmaProDB()
