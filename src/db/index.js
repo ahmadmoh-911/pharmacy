@@ -1,9 +1,26 @@
 import Dexie from 'dexie'
 import { NO_EXPIRY, formatNumber, isExpired, toDayKey } from '../lib/format'
+import { normalizeBarcode } from '../lib/scanner'
 import { cleanPacks, distributeDiscount, isReturned, itemPacks, lineProfit } from '../lib/units'
 
 // Belong to this device only: left out of backups and kept when one is imported.
 const DEVICE_SETTINGS = ['backup-state', 'backup-folder']
+
+// A backup without any of these is incomplete, and importing it would lose data.
+const REQUIRED_TABLES = ['products', 'batches', 'sales', 'accounts', 'vouchers', 'settings']
+
+/**
+ * The number, or an error when it is negative or not a number.
+ */
+function nonNegative(value, label) {
+  const number = Number(value || 0)
+
+  if (!Number.isFinite(number) || number < 0) {
+    throw new Error(`${label}: لا تُقبل الأرقام السالبة.`)
+  }
+
+  return number
+}
 
 class PharmaProDB extends Dexie {
   constructor() {
@@ -75,8 +92,12 @@ class PharmaProDB extends Dexie {
     const summary = {}
 
     for (const b of await this.batches.toArray()) {
-      const row = (summary[b.product_id] ||= { stock: 0, expiry: null })
+      const row = (summary[b.product_id] ||= { stock: 0, expired: 0, expiry: null })
       row.stock += b.quantity || 0
+
+      if (isExpired(b.expiry_date)) {
+        row.expired += b.quantity || 0
+      }
 
       if (b.quantity > 0 && b.expiry_date && (!row.expiry || b.expiry_date < row.expiry)) {
         row.expiry = b.expiry_date
@@ -128,7 +149,29 @@ class PharmaProDB extends Dexie {
     })
   }
 
+  /**
+   * Refuses negative prices and a barcode that another product already has.
+   */
+  async checkProduct(data, existing = null) {
+    nonNegative(data.price, 'سعر البيع')
+    nonNegative(data.cost, 'سعر الشراء')
+    nonNegative(data.low_stock_threshold, 'حد التنبيه')
+
+    const barcode = normalizeBarcode(data.barcode)
+
+    if (barcode && barcode !== normalizeBarcode(existing?.barcode)) {
+      const owner = await this.products
+        .filter((p) => p.id !== existing?.id && normalizeBarcode(p.barcode) === barcode)
+        .first()
+
+      if (owner) {
+        throw new Error(`الباركود مستخدم للصنف «${owner.name}». لكل صنف باركود خاص به.`)
+      }
+    }
+  }
+
   async addProduct(data) {
+    await this.checkProduct(data)
     const now = new Date().toISOString()
     const id = data.id || crypto.randomUUID()
 
@@ -164,6 +207,8 @@ class PharmaProDB extends Dexie {
       throw new Error('الصنف غير موجود في المخزون المحلي.')
     }
 
+    await this.checkProduct(data, existing)
+
     const updated = {
       ...existing,
       name: data.name,
@@ -198,6 +243,7 @@ class PharmaProDB extends Dexie {
     expiry_date: expiryDate,
     cost_per_unit: costPerUnit,
     price_per_unit: pricePerUnit,
+    shelf,
   }) {
     const id = crypto.randomUUID()
 
@@ -205,9 +251,10 @@ class PharmaProDB extends Dexie {
       id,
       product_id: productId,
       batch_number: batchNumber,
-      quantity: Number(quantity || 0),
-      cost_per_unit: costPerUnit ? Number(costPerUnit) : null,
-      price_per_unit: pricePerUnit ? Number(pricePerUnit) : null,
+      quantity: nonNegative(quantity, 'الكمية'),
+      cost_per_unit: nonNegative(costPerUnit, 'سعر شراء الدفعة') || null,
+      price_per_unit: nonNegative(pricePerUnit, 'سعر بيع الدفعة') || null,
+      shelf: String(shelf || '').trim(),
       expiry_date: expiryDate,
       received_at: new Date().toISOString(),
     }
@@ -230,7 +277,7 @@ class PharmaProDB extends Dexie {
 
     const updated = {
       ...batch,
-      quantity: Number(quantity),
+      quantity: nonNegative(quantity, 'الكمية'),
     }
 
     await this.batches.put(updated)
@@ -295,9 +342,35 @@ class PharmaProDB extends Dexie {
   }
 
   /**
+   * Refuses a second supplier (or customer) with the same name.
+   */
+  async checkAccountName(name, debtType, ownId = null) {
+    const wanted = String(name || '')
+      .trim()
+      .toLowerCase()
+    const taken = await this.accounts
+      .filter(
+        (a) =>
+          a.id !== ownId &&
+          a.debt_type === debtType &&
+          String(a.name || '')
+            .trim()
+            .toLowerCase() === wanted,
+      )
+      .first()
+
+    if (taken) {
+      throw new Error(`يوجد حساب باسم «${taken.name}» من قبل.`)
+    }
+  }
+
+  /**
    * Creates a supplier, customer or insurance account.
    */
   async addAccount(data) {
+    nonNegative(data.balance, 'الرصيد')
+    await this.checkAccountName(data.name, data.debt_type || 'payable')
+
     const id = data.id || crypto.randomUUID()
 
     const account = {
@@ -328,6 +401,10 @@ class PharmaProDB extends Dexie {
 
     if (!existing) {
       throw new Error('الحساب غير موجود')
+    }
+
+    if (patch.name && patch.name.trim() !== existing.name) {
+      await this.checkAccountName(patch.name, existing.debt_type, accountId)
     }
 
     const updated = {
@@ -759,6 +836,14 @@ class PharmaProDB extends Dexie {
   }
 
   /**
+   * Number for the next invoice. Counting starts after the invoices already saved.
+   */
+  async nextInvoiceNumber() {
+    const counter = await this.settings.get('invoice-counter')
+    return (counter?.value ?? (await this.sales.count())) + 1
+  }
+
+  /**
    * Takes the sold quantities out of stock, from the chosen batch or else from the earliest
    * expiry first, then saves the sale. Expired batches are never sold. All of it happens in
    * one transaction, so a sale that fails leaves the stock as it was.
@@ -776,7 +861,9 @@ class PharmaProDB extends Dexie {
     const saleId = crypto.randomUUID()
     const _237 = []
 
-    return this.transaction('rw', this.batches, this.sales, this.syncQueue, async () => {
+    const tables = [this.batches, this.sales, this.syncQueue, this.settings]
+
+    return this.transaction('rw', tables, async () => {
       // Lines with a chosen batch go first, so automatic lines don't use that batch up.
       const ordered = [...items].sort((a, b) => Number(!!b.batch_id) - Number(!!a.batch_id))
 
@@ -834,8 +921,12 @@ class PharmaProDB extends Dexie {
         }
       }
 
+      const number = await this.nextInvoiceNumber()
+      await this.settings.put({ key: 'invoice-counter', value: number })
+
       const sale = {
         id: saleId,
+        number,
         cashier_id: cashierId,
         prescription_id: prescriptionId || null,
         items: items.map((it) => ({
@@ -1095,12 +1186,23 @@ class PharmaProDB extends Dexie {
   }
 
   /**
+   * Refuses a file that isn't a complete backup.
+   */
+  checkBackup(data) {
+    if (data?.app !== 'pharmapro' || !data.tables || typeof data.tables != 'object') {
+      throw new Error('هذا الملف ليس نسخة صادرة من هذا البرنامج.')
+    }
+
+    if (REQUIRED_TABLES.some((name) => !Array.isArray(data.tables[name]))) {
+      throw new Error('الملف ناقص، واستيراده يمسح بيانات موجودة. لم يتغير شيء على جهازك.')
+    }
+  }
+
+  /**
    * Replaces everything on this device with the data in a backup.
    */
   async importAllData(data) {
-    if (!data || !data.tables || typeof data.tables != 'object') {
-      throw new Error('ملف الاستيراد تالف أو غير صالح')
-    }
+    this.checkBackup(data)
 
     await this.transaction('rw', this.tables, async () => {
       for (const table of this.tables) {

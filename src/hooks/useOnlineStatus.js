@@ -70,6 +70,9 @@ export function useOnlineStatus() {
   }
 
   useEffect(() => {
+    // Nothing to reach while sync is off.
+    if (!supabase) return
+
     let cancelled = false
     let timer = null
 
@@ -96,4 +99,4 @@ export function useOnlineStatus() {
   }, [])
 
   return { isOnline, onlineSince, probeTick }
-}
+}

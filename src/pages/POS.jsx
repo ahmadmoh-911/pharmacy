@@ -16,6 +16,7 @@ import {
   getBatchUnitPrice,
   getUnitCost,
   getUnitPrice,
+  invoiceLabel,
   packPerUnit,
   pillsPerUnit,
   stockInUnits,
@@ -122,7 +123,7 @@ export default function POS() {
     }
   }, [])
 
-  const invoiceNo = useMemo(() => `INV-${String(Date.now()).slice(-5)}`, [])
+  const invoiceNo = useLiveQuery(() => db.nextInvoiceNumber(), [], '')
 
   useEffect(() => {
     localStorage.setItem('pos-cart-v1', JSON.stringify(cart))
@@ -259,6 +260,14 @@ export default function POS() {
     const batch = findBatch(item.id, item.batch_id)
     const batchPrice = batch ? getBatchUnitPrice(batch, item, item.unit) : null
     return batchPrice ?? getUnitPrice(item, item.unit)
+  }
+
+  // Price of the next one added: that of the cart line, or of the batch it would come from.
+  const nextPrice = (product, unit) => {
+    const key = lineKey(product.id, unit)
+    const line = cart[key] || { ...product, key, unit }
+
+    return resolveUnitPrice({ ...line, batch_id: line.batch_id || batchForUnit(line)?.id })
   }
 
   // Fills in what depends on the line's unit and batch.
@@ -515,7 +524,7 @@ export default function POS() {
           total,
         )
 
-        await db.executeOfflineSale({
+        const sale = await db.executeOfflineSale({
           items: distributed.items,
           subtotal: distributed.subtotal,
           tax: 0,
@@ -533,8 +542,8 @@ export default function POS() {
         showToast(
           'تم إتمام عملية البيع',
           discount > 0
-            ? `تم تسجيل الفاتورة ${invoiceNo} بمبلغ ${formatNumber(total)} ₪ بعد خصم ${formatNumber(discount)} ₪.`
-            : `تم تسجيل الفاتورة ${invoiceNo} بمبلغ ${formatNumber(total)} ₪ بنجاح.`,
+            ? `تم تسجيل الفاتورة ${invoiceLabel(sale)} بمبلغ ${formatNumber(total)} ₪ بعد خصم ${formatNumber(discount)} ₪.`
+            : `تم تسجيل الفاتورة ${invoiceLabel(sale)} بمبلغ ${formatNumber(total)} ₪ بنجاح.`,
         )
       } catch (err) {
         showToast('لم يكتمل البيع', err.message, 'error')
@@ -725,7 +734,7 @@ export default function POS() {
                       <div className="flex flex-col">
                         <span className="font-label-sm text-label-sm text-outline">السعر</span>
                         <span className="font-headline-sm text-headline-sm text-primary font-bold leading-tight">
-                          {formatNumber(product.price)}{' '}
+                          {formatNumber(nextPrice(product, 'pack'))}{' '}
                           <span className="font-label-sm text-label-sm font-normal">₪</span>
                         </span>
                       </div>
@@ -792,7 +801,7 @@ export default function POS() {
                         >
                           <span>{unitLabel(unit)}</span>
                           <span className={selected ? 'opacity-90' : 'text-primary font-bold'}>
-                            {formatNumber(getUnitPrice(product, unit))}
+                            {formatNumber(nextPrice(product, unit))}
                           </span>
                         </button>
                       )
@@ -831,7 +840,7 @@ export default function POS() {
                       سلة المشتريات الحالية
                     </span>
                     <span className="font-label-sm text-label-sm text-on-surface-variant">
-                      رقم الفاتورة: {invoiceNo}
+                      رقم الفاتورة: #{invoiceNo}
                     </span>
                   </div>
                 </div>
@@ -1002,7 +1011,7 @@ export default function POS() {
                                   <span
                                     className={selected ? 'opacity-90' : 'text-primary font-bold'}
                                   >
-                                    {formatNumber(getUnitPrice(item, unit))}
+                                    {formatNumber(resolveUnitPrice({ ...item, unit }))}
                                   </span>
                                 </button>
                               )
@@ -1259,7 +1268,7 @@ export default function POS() {
             </div>
           </div>
           <span className="font-body-sm text-body-sm text-on-surface-variant">
-            سيتم تسجيل الفاتورة {invoiceNo} في سجل المعاملات وسجل اليومية فور التأكيد.
+            سيتم تسجيل الفاتورة #{invoiceNo} في سجل المعاملات وسجل اليومية فور التأكيد.
           </span>
         </div>
       </Modal>

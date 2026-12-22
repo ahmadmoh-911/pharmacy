@@ -188,6 +188,17 @@ export function getBatchUnitPrice(batch, product, unit) {
 export const isReturned = (sale) => !!sale?.returned_at
 
 /**
+ * What the invoice is called on screen. Older invoices have no number, only an id.
+ */
+export const invoiceLabel = (sale) =>
+  `#${
+    sale?.number ??
+    String(sale?.id || '')
+      .slice(0, 4)
+      .toUpperCase()
+  }`
+
+/**
  * How many packs a sold line took out of stock.
  */
 export function itemPacks(item) {
