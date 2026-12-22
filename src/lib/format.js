@@ -52,6 +52,30 @@ export function formatShortDate(value) {
 }
 
 /**
+ * Batches saved without an expiry date get this one.
+ */
+export const NO_EXPIRY = '2099-12-31'
+
+/**
+ * Expiry date with its year.
+ */
+export function formatExpiry(value) {
+  const day = String(value || '').slice(0, 10)
+
+  if (!day || day === NO_EXPIRY) {
+    return 'بدون تاريخ'
+  }
+
+  const [year, month, date] = day.split('-').map(Number)
+
+  return new Date(year, month - 1, date).toLocaleDateString('ar-EG-u-nu-latn', {
+    day: 'numeric',
+    month: 'numeric',
+    year: 'numeric',
+  })
+}
+
+/**
  * Local date as YYYY-MM-DD, or null for an invalid date.
  */
 export const toDayKey = (value) => {
@@ -124,7 +148,7 @@ export function expiryStatus(expiryDate) {
   }
 
   return {
-    label: formatShortDate(expiryDate),
+    label: formatExpiry(expiryDate),
     tone: 'success',
   }
 }

@@ -1,6 +1,9 @@
 import Dexie from 'dexie'
-import { formatNumber, isExpired, toDayKey } from '../lib/format'
-import { cleanPacks, distributeDiscount, lineProfit } from '../lib/units'
+import { NO_EXPIRY, formatNumber, isExpired, toDayKey } from '../lib/format'
+import { cleanPacks, distributeDiscount, isReturned, itemPacks, lineProfit } from '../lib/units'
+
+// Belong to this device only: left out of backups and kept when one is imported.
+const DEVICE_SETTINGS = ['backup-state', 'backup-folder']
 
 class PharmaProDB extends Dexie {
   constructor() {
@@ -64,25 +67,23 @@ class PharmaProDB extends Dexie {
     this.purchases = this.table('purchases')
   }
 
-  async computeTotalStock(productId) {
-    return (await this.batches.where('product_id').equals(productId).toArray()).reduce(
-      (sum, b) => sum + (b.quantity || 0),
-      0,
-    )
-  }
+  /**
+   * Stock (in packs) and nearest expiry of every product that has batches, by product id.
+   * Reads the batches once, so it stays fast with thousands of products.
+   */
+  async stockByProduct() {
+    const summary = {}
 
-  async computeNearestExpiry(productId) {
-    const inStock = await this.batches
-      .where('product_id')
-      .equals(productId)
-      .filter((b) => b.quantity > 0)
-      .toArray()
+    for (const b of await this.batches.toArray()) {
+      const row = (summary[b.product_id] ||= { stock: 0, expiry: null })
+      row.stock += b.quantity || 0
 
-    if (inStock.length === 0) {
-      return null
+      if (b.quantity > 0 && b.expiry_date && (!row.expiry || b.expiry_date < row.expiry)) {
+        row.expiry = b.expiry_date
+      }
     }
 
-    return inStock.map((b) => b.expiry_date).sort((a, b) => new Date(a) - new Date(b))[0]
+    return summary
   }
 
   /**
@@ -677,7 +678,7 @@ class PharmaProDB extends Dexie {
     return this.transaction('rw', this.daily, this.sales, async () => {
       if (open) {
         const daySales = await this.sales
-          .filter((s) => toDayKey(new Date(s.created_at)) === open.day)
+          .filter((s) => !isReturned(s) && toDayKey(new Date(s.created_at)) === open.day)
           .toArray()
         const revenue = daySales.reduce((sum, s) => sum + Number(s.total || 0), 0)
         const profit = daySales.reduce((sum, s) => {
@@ -735,7 +736,9 @@ class PharmaProDB extends Dexie {
       .filter((a) => a.debt_type === 'payable')
       .reduce((sum, a) => sum + Number(a.credit || 0), 0)
 
-    const salesTotal = sales.reduce((sum, s) => sum + Number(s.total || 0), 0)
+    const salesTotal = sales
+      .filter((s) => !isReturned(s))
+      .reduce((sum, s) => sum + Number(s.total || 0), 0)
 
     const receipts = vouchers
       .filter((v) => v.type === 'receipt')
@@ -768,14 +771,16 @@ class PharmaProDB extends Dexie {
     discount = 0,
     cashierId,
     prescriptionId,
-    paymentMethod = 'cash',
   }) {
     const now = new Date().toISOString()
     const saleId = crypto.randomUUID()
     const _237 = []
 
     return this.transaction('rw', this.batches, this.sales, this.syncQueue, async () => {
-      for (const item of items) {
+      // Lines with a chosen batch go first, so automatic lines don't use that batch up.
+      const ordered = [...items].sort((a, b) => Number(!!b.batch_id) - Number(!!a.batch_id))
+
+      for (const item of ordered) {
         if (item.batch_id) {
           const chosen = await this.batches.get(item.batch_id)
           if (!chosen) {
@@ -801,6 +806,7 @@ class PharmaProDB extends Dexie {
             quantity: left,
           })
           _237.push({
+            product_id: item.product_id,
             batch_id: chosen.id,
             quantity: needed,
           })
@@ -817,6 +823,7 @@ class PharmaProDB extends Dexie {
             quantity: cleanPacks(batch.quantity - take, item.pack_pills),
           })
           _237.push({
+            product_id: item.product_id,
             batch_id: batch.id,
             quantity: take,
           })
@@ -831,7 +838,6 @@ class PharmaProDB extends Dexie {
         id: saleId,
         cashier_id: cashierId,
         prescription_id: prescriptionId || null,
-        payment_method: paymentMethod,
         items: items.map((it) => ({
           ...it,
           batch_id: it.batch_id || null,
@@ -840,18 +846,115 @@ class PharmaProDB extends Dexie {
         tax,
         discount: Math.max(0, Number(discount) || 0),
         total,
+        deducted: _237,
         created_at: now,
         synced: false,
       }
 
       await this.sales.add(sale)
-
-      await this.enqueue('sales', 'INSERT', {
-        ...sale,
-        deducted: _237,
-      })
+      await this.enqueue('sales', 'INSERT', sale)
 
       return sale
+    })
+  }
+
+  /**
+   * Puts packs of a sale back into stock: first into the batches they were taken from. Older
+   * sales didn't record those, so the rest goes to the batch chosen on the invoice, or else
+   * to one that hasn't expired, so good stock doesn't become unsellable.
+   * Returns the sale's `deducted` list without what was put back.
+   */
+  async restock(productId, packs, packPills, sale) {
+    let left = packs
+    const remaining = []
+
+    for (const entry of [...(sale.deducted || [])].reverse()) {
+      const batch =
+        entry.product_id === productId && left > 0 ? await this.batches.get(entry.batch_id) : null
+      const back = batch ? Math.min(entry.quantity, left) : 0
+
+      if (back > 0) {
+        await this.batches.update(batch.id, {
+          quantity: cleanPacks(Number(batch.quantity || 0) + back, packPills),
+        })
+        left = cleanPacks(left - back, packPills)
+      }
+
+      const quantity = cleanPacks(entry.quantity - back, packPills)
+
+      if (quantity > 0) {
+        remaining.unshift({ ...entry, quantity })
+      }
+    }
+
+    if (left > 0) {
+      const batches = await this.batches.where('product_id').equals(productId).sortBy('expiry_date')
+      const soldFrom = (sale.items || []).find(
+        (it) => it.product_id === productId && it.batch_id,
+      )?.batch_id
+      const target =
+        batches.find((b) => b.id === soldFrom) ||
+        batches.find((b) => !isExpired(b.expiry_date)) ||
+        batches[0]
+
+      if (target) {
+        await this.batches.update(target.id, {
+          quantity: cleanPacks(Number(target.quantity || 0) + left, packPills),
+        })
+      } else {
+        await this.batches.add({
+          id: `ret-${Date.now().toString(36)}-${productId.slice(0, 6)}`,
+          product_id: productId,
+          batch_number: `RET-${Date.now().toString().slice(-6)}`,
+          quantity: left,
+          expiry_date: NO_EXPIRY,
+          received_at: new Date().toISOString(),
+        })
+      }
+    }
+
+    return remaining
+  }
+
+  /**
+   * Returns a whole invoice: its quantities go back to stock and it stops counting in sales,
+   * profit and cash. The invoice itself stays in the history, marked as returned.
+   */
+  async returnSale(saleId) {
+    return this.transaction('rw', this.batches, this.sales, this.syncQueue, async () => {
+      const sale = await this.sales.get(saleId)
+
+      if (!sale) {
+        throw new Error('الفاتورة غير موجودة')
+      }
+
+      if (isReturned(sale)) {
+        throw new Error('هذه الفاتورة مرتجعة من قبل.')
+      }
+
+      let deducted = sale.deducted || []
+
+      for (const productId of new Set((sale.items || []).map((it) => it.product_id))) {
+        const lines = sale.items.filter((it) => it.product_id === productId)
+        const packPills = lines.find((it) => it.pack_pills)?.pack_pills
+        const packs = cleanPacks(
+          lines.reduce((sum, it) => sum + itemPacks(it), 0),
+          packPills,
+        )
+        deducted = await this.restock(productId, packs, packPills, { ...sale, deducted })
+      }
+
+      const returned = {
+        ...sale,
+        deducted,
+        returned_at: new Date().toISOString(),
+        synced: false,
+      }
+
+      await this.sales.put(returned)
+      await this.enqueue('sales', 'RETURN', returned)
+
+      return returned
     })
   }
 
@@ -867,7 +970,12 @@ class PharmaProDB extends Dexie {
         throw new Error('الفاتورة غير موجودة')
       }
 
+      if (isReturned(existing)) {
+        throw new Error('هذه الفاتورة مرتجعة ولا يمكن تعديلها.')
+      }
+
       const now = new Date().toISOString()
+      let taken = existing.deducted || []
 
       const packsByProduct = (list) =>
         (list || []).reduce((acc, it) => {
@@ -899,10 +1007,9 @@ class PharmaProDB extends Dexie {
               await this.batches.update(batch.id, {
                 quantity: cleanPacks(batch.quantity - take, packPills),
               })
-              deducted.push({
-                batch_id: batch.id,
-                quantity: take,
-              })
+              const entry = { product_id: productId, batch_id: batch.id, quantity: take }
+              deducted.push(entry)
+              taken = [...taken, entry]
               toDeduct = cleanPacks(toDeduct - take, packPills)
             }
             if (toDeduct > 0) {
@@ -910,34 +1017,10 @@ class PharmaProDB extends Dexie {
               throw await this.shortStockError(productId, item?.name || productId)
             }
           } else {
-            const toReturn = -diff
-            const batches = await this.batches
-              .where('product_id')
-              .equals(productId)
-              .sortBy('expiry_date')
-            const soldFrom = (existing.items || []).find(
-              (it) => it.product_id === productId && it.batch_id,
-            )?.batch_id
-            // Back to the batch it was sold from. When that isn't known, prefer a batch that
-            // hasn't expired, so good stock doesn't become unsellable.
-            const target =
-              batches.find((b) => b.id === soldFrom) ||
-              batches.find((b) => !isExpired(b.expiry_date)) ||
-              batches[0]
-            if (target) {
-              await this.batches.update(target.id, {
-                quantity: cleanPacks(Number(target.quantity || 0) + toReturn, packPills),
-              })
-            } else {
-              await this.batches.add({
-                id: `ret-${Date.now().toString(36)}-${productId.slice(0, 6)}`,
-                product_id: productId,
-                batch_number: `RET-${Date.now().toString().slice(-6)}`,
-                quantity: toReturn,
-                expiry_date: '2099-12-31',
-                received_at: now,
-              })
-            }
+            taken = await this.restock(productId, -diff, packPills, {
+              ...existing,
+              deducted: taken,
+            })
           }
         }
       }
@@ -963,6 +1046,7 @@ class PharmaProDB extends Dexie {
         tax: tax || 0,
         discount,
         total: finalTotal,
+        deducted: taken,
         updated_at: now,
         synced: false,
       }
@@ -991,8 +1075,10 @@ class PharmaProDB extends Dexie {
 
     for (const table of this.tables) {
       const tableName = table.name
-      const rows = await table.toArray()
       const isSettings = tableName === 'settings'
+      const rows = (await table.toArray()).filter(
+        (row) => !isSettings || !DEVICE_SETTINGS.includes(row.key),
+      )
       data.tables[tableName] = rows.map((row) =>
         isSettings
           ? {
@@ -1028,10 +1114,12 @@ class PharmaProDB extends Dexie {
             ...row,
             key: row.key ?? __key,
           }))
+          const kept = (await table.bulkGet(DEVICE_SETTINGS)).filter(Boolean)
           await table.clear()
-          if (restored.length > 0) {
-            await table.bulkPut(restored)
-          }
+          await table.bulkPut([
+            ...restored.filter((row) => !DEVICE_SETTINGS.includes(row.key)),
+            ...kept,
+          ])
           continue
         }
         await table.clear()

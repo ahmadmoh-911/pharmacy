@@ -6,13 +6,11 @@ import Modal from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
 import { db } from '../db'
 import { useCurrentUser } from '../hooks/useCurrentUser'
-import { PAYMENT_METHODS, paymentLabel } from '../lib/constants'
 import { expiryStatus, formatNumber, isExpired } from '../lib/format'
 import { normalizeBarcode, scanBarcode } from '../lib/scanner'
 import { categoryIcon, getProductsForSale } from '../lib/stock'
 import {
   availableUnits,
-  batchStockInUnits,
   distributeDiscount,
   getBatchUnitCost,
   getBatchUnitPrice,
@@ -44,6 +42,9 @@ function buildCategories(products) {
     .concat(present.filter((c) => !preferredOrder.includes(c)))
 }
 
+// One cart line per product and unit, so packs and strips of a product can be sold together.
+const lineKey = (productId, unit) => `${productId}:${unit}`
+
 export default function POS() {
   const location = useLocation()
   const autoScanRef = useRef(location.state?.autoScan === true)
@@ -56,7 +57,14 @@ export default function POS() {
       const saved = localStorage.getItem('pos-cart-v1')
 
       if (saved) {
-        return JSON.parse(saved)
+        // Carts saved before a product could have several lines were keyed by product id.
+        return Object.fromEntries(
+          Object.values(JSON.parse(saved)).map((line) => {
+            const unit = line.unit || 'pack'
+            const key = lineKey(line.id, unit)
+            return [key, { ...line, unit, key }]
+          }),
+        )
       }
 
       return {}
@@ -72,10 +80,6 @@ export default function POS() {
   const [finalPrice, setFinalPrice] = useState(() => localStorage.getItem('pos-discount-v1') || '')
   const [scanOpen, setScanOpen] = useState(false)
   const [manualCode, setManualCode] = useState('')
-  const [method, setMethod] = useState(() => {
-    const saved = localStorage.getItem('pos-method-v1')
-    return paymentLabel(saved) ? saved : 'cash'
-  })
   const [completing, setCompleting] = useState(false)
   const { uid } = useCurrentUser()
   const { showToast } = useToast()
@@ -129,10 +133,6 @@ export default function POS() {
   }, [finalPrice])
 
   useEffect(() => {
-    localStorage.setItem('pos-method-v1', method)
-  }, [method])
-
-  useEffect(() => {
     if (!cartOpen) {
       return
     }
@@ -150,8 +150,7 @@ export default function POS() {
 
   const batches =
     useLiveQuery(
-      () =>
-        db.batches.filter((b) => Number(b.quantity) > 0 && !isExpired(b.expiry_date)).toArray(),
+      () => db.batches.filter((b) => Number(b.quantity) > 0 && !isExpired(b.expiry_date)).toArray(),
       [],
       [],
     ) || []
@@ -223,26 +222,32 @@ export default function POS() {
   const findBatch = (productId, batchId) =>
     batchId ? (batchesByProduct[productId] || []).find((b) => b.id === batchId) : null
 
-  // Earliest batch that holds at least one whole unit, or null to draw from several.
-  const batchForUnit = (product, unit) =>
-    (batchesByProduct[product.id] || []).find((b) => batchStockInUnits(b, product, unit) >= 1) ||
-    null
-
-  const maxQty = (item) => {
+  // Largest quantity this line can have, given what the product's other lines already take.
+  const maxQty = (item, ignoreKey = null) => {
+    const product = productsById[item.id] || item
     const batch = findBatch(item.id, item.batch_id)
+    let packs = Number(product.stock) || 0
+    let inBatch = batch ? Number(batch.quantity) || 0 : Infinity
 
-    if (batch) {
-      return batchStockInUnits(batch, item, item.unit)
+    for (const line of items) {
+      if (line.id !== item.id || line.key === item.key || line.key === ignoreKey) {
+        continue
+      }
+
+      const used = line.qty * (Number(line.pack_per_unit) || 1)
+      packs -= used
+
+      if (batch && line.batch_id === batch.id) {
+        inBatch -= used
+      }
     }
 
-    const product = productsById[item.id]
-
-    if (product) {
-      return stockInUnits(product, item.unit || 'pack')
-    }
-
-    return stockInUnits(item, item.unit || 'pack')
+    return stockInUnits({ ...item, stock: Math.min(packs, inBatch) }, item.unit || 'pack')
   }
+
+  // Earliest batch with room for at least one whole unit, or null to draw from several.
+  const batchForUnit = (line) =>
+    (batchesByProduct[line.id] || []).find((b) => maxQty({ ...line, batch_id: b.id }) >= 1) || null
 
   const resolveUnitCost = (item) => {
     const batch = findBatch(item.id, item.batch_id)
@@ -256,14 +261,35 @@ export default function POS() {
     return batchPrice ?? getUnitPrice(item, item.unit)
   }
 
-  const changeUnit = (item, unit) => {
-    const chosen = findBatch(item.id, item.batch_id)
-    const batch =
-      chosen && batchStockInUnits(chosen, item, unit) >= 1 ? chosen : batchForUnit(item, unit)
-    const batchId = batch ? batch.id : null
-    const available = maxQty({ ...item, unit, batch_id: batchId })
+  // Fills in what depends on the line's unit and batch.
+  const priceLine = (line) => ({
+    ...line,
+    unit_price: resolveUnitPrice(line),
+    unit_cost: resolveUnitCost(line),
+    pills_per_unit: pillsPerUnit(line, line.unit),
+    pack_per_unit: packPerUnit(line, line.unit),
+  })
 
-    if (available < 1) {
+  const changeUnit = (item, unit) => {
+    if (unit === item.unit) {
+      return
+    }
+
+    const key = lineKey(item.id, unit)
+    const existing = cart[key]
+    const chosen = findBatch(item.id, item.batch_id)
+    let line = existing
+
+    if (!line) {
+      line = { ...item, unit }
+      const batch = chosen && maxQty(line) >= 1 ? chosen : batchForUnit(line)
+      line = priceLine({ ...line, batch_id: batch ? batch.id : null })
+    }
+
+    const available = maxQty(line, item.key)
+    const qty = Math.min((existing?.qty || 0) + item.qty, available)
+
+    if (qty <= (existing?.qty || 0)) {
       showToast(
         'الكمية غير متوفرة',
         `لا تتوفر كمية كافية من ${item.name} للبيع كـ${unitLabel(unit)}.`,
@@ -272,82 +298,63 @@ export default function POS() {
       return
     }
 
-    setCart((prev) => ({
-      ...prev,
-      [item.id]: {
-        ...item,
-        unit,
-        batch_id: batchId,
-        qty: Math.min(item.qty, available),
-        unit_price: resolveUnitPrice({
-          ...item,
-          unit,
-          batch_id: batchId,
-        }),
-        unit_cost: resolveUnitCost({
-          ...item,
-          unit,
-          batch_id: batchId,
-        }),
-        pills_per_unit: pillsPerUnit(item, unit),
-        pack_per_unit: packPerUnit(item, unit),
-      },
-    }))
-  }
-
-  const changeBatch = (item, batchId) => {
-    const batch = findBatch(item.id, batchId)
-
     setCart((prev) => {
-      const current = prev[item.id]
+      const next = {}
 
-      if (!current) {
-        return prev
+      // Same place in the list, joined with the line that already has this unit.
+      for (const [k, value] of Object.entries(prev)) {
+        if (k === key || (k === item.key && !existing)) {
+          next[key] = { ...line, key, qty }
+        } else if (k !== item.key) {
+          next[k] = value
+        }
       }
 
-      const available = batch
-        ? batchStockInUnits(batch, current, current.unit)
-        : stockInUnits(current, current.unit)
-
-      return {
-        ...prev,
-        [item.id]: {
-          ...current,
-          batch_id: batch ? batch.id : null,
-          qty: Math.min(current.qty, Math.max(1, available)),
-          unit_cost: batch
-            ? getBatchUnitCost(batch, current, current.unit)
-            : getUnitCost(current, current.unit),
-          unit_price:
-            (batch ? getBatchUnitPrice(batch, current, current.unit) : null) ??
-            getUnitPrice(current, current.unit),
-        },
-      }
+      return next
     })
   }
 
-  const addToCart = (product, unit = unitChoice[product.id] || 'pack') => {
-    const available = stockInUnits(product, unit)
-    const existing = cart[product.id]
+  const changeBatch = (item, batchId) => {
+    const line = priceLine({ ...item, batch_id: batchId })
+    const available = maxQty(line)
 
-    if (existing && existing.unit === unit) {
-      if (existing.qty + 1 > maxQty(existing)) {
+    if (available < 1) {
+      showToast(
+        'الكمية غير متوفرة',
+        `لا تكفي هذه الدفعة من ${item.name} للبيع كـ${unitLabel(item.unit)}.`,
+        'warning',
+      )
+      return
+    }
+
+    setCart((prev) =>
+      prev[item.key]
+        ? { ...prev, [item.key]: { ...line, qty: Math.min(prev[item.key].qty, available) } }
+        : prev,
+    )
+  }
+
+  const addToCart = (product, unit = unitChoice[product.id] || 'pack') => {
+    const key = lineKey(product.id, unit)
+    const existing = cart[key]
+
+    if (existing) {
+      const max = maxQty(existing)
+
+      if (existing.qty + 1 > max) {
         showToast(
           'الكمية غير متوفرة',
-          `الكمية المتاحة من ${product.name} هي ${maxQty(existing)} ${unitLabel(unit)}.`,
+          `الكمية المتاحة من ${product.name} هي ${max} ${unitLabel(unit)}.`,
           'warning',
         )
         return
       }
-      setCart((prev) => ({
-        ...prev,
-        [product.id]: {
-          ...existing,
-          qty: existing.qty + 1,
-        },
-      }))
+
+      setCart((prev) => ({ ...prev, [key]: { ...existing, qty: existing.qty + 1 } }))
     } else {
-      if (available < 1) {
+      const line = { ...product, key, unit, batch_id: null, qty: 1 }
+
+      if (maxQty(line) < 1) {
         if (product.stock <= 0 && product.expired_stock > 0) {
           showToast(
             'منتهي الصلاحية',
@@ -363,24 +370,9 @@ export default function POS() {
         )
         return
       }
-      const firstBatch = batchForUnit(product, unit)
-      setCart((prev) => ({
-        ...prev,
-        [product.id]: {
-          ...product,
-          qty: 1,
-          unit,
-          batch_id: firstBatch ? firstBatch.id : null,
-          unit_price:
-            (firstBatch ? getBatchUnitPrice(firstBatch, product, unit) : null) ??
-            getUnitPrice(product, unit),
-          unit_cost: firstBatch
-            ? getBatchUnitCost(firstBatch, product, unit)
-            : getUnitCost(product, unit),
-          pills_per_unit: pillsPerUnit(product, unit),
-          pack_per_unit: packPerUnit(product, unit),
-        },
-      }))
+
+      const batch = batchForUnit(line)
+      setCart((prev) => ({ ...prev, [key]: priceLine({ ...line, batch_id: batch?.id || null }) }))
     }
 
     showToast('تمت الإضافة', `أُضيف ${product.name} إلى الفاتورة (${unitLabel(unit)}).`)
@@ -465,7 +457,7 @@ export default function POS() {
     const max = maxQty(item)
 
     setCart((prev) => {
-      const current = prev[item.id]
+      const current = prev[item.key]
 
       if (!current) {
         return prev
@@ -474,7 +466,7 @@ export default function POS() {
       const qty = current.qty + delta
 
       if (qty <= 0) {
-        const { [item.id]: _removed, ...rest } = prev
+        const { [item.key]: _removed, ...rest } = prev
         return rest
       }
 
@@ -489,7 +481,7 @@ export default function POS() {
 
       return {
         ...prev,
-        [item.id]: {
+        [item.key]: {
           ...current,
           qty,
         },
@@ -501,7 +493,6 @@ export default function POS() {
     if (items.length !== 0) {
       try {
         setCompleting(true)
-        const methodLabel = paymentLabel(method)
 
         const distributed = distributeDiscount(
           items.map((item) => ({
@@ -531,7 +522,6 @@ export default function POS() {
           discount: distributed.discount,
           total: distributed.total,
           cashierId: uid,
-          paymentMethod: method,
         })
 
         setCart({})
@@ -543,8 +533,8 @@ export default function POS() {
         showToast(
           'تم إتمام عملية البيع',
           discount > 0
-            ? `تم تسجيل الفاتورة ${invoiceNo} بمبلغ ${formatNumber(total)} ₪ بعد خصم ${formatNumber(discount)} ₪ (${methodLabel}).`
-            : `تم تسجيل الفاتورة ${invoiceNo} بمبلغ ${formatNumber(total)} ₪ (${methodLabel}) بنجاح.`,
+            ? `تم تسجيل الفاتورة ${invoiceNo} بمبلغ ${formatNumber(total)} ₪ بعد خصم ${formatNumber(discount)} ₪.`
+            : `تم تسجيل الفاتورة ${invoiceNo} بمبلغ ${formatNumber(total)} ₪ بنجاح.`,
         )
       } catch (err) {
         showToast('لم يكتمل البيع', err.message, 'error')
@@ -891,7 +881,7 @@ export default function POS() {
                     return (
                       <div
                         className="flex flex-col gap-2 p-space-sm bg-surface-container-low rounded-xl"
-                        key={item.id}
+                        key={item.key}
                       >
                         <div className="flex items-center justify-between">
                           <div className="flex-1 min-w-0 pr-space-xs">
@@ -1183,23 +1173,6 @@ export default function POS() {
                     <span className="text-primary">{formatNumber(total)} ₪</span>
                   </div>
                 </div>
-                <div>
-                  <span className="font-label-md text-label-md text-on-surface-variant mb-2 block font-semibold">
-                    طريقة الدفع
-                  </span>
-                  <div className="grid grid-cols-3 gap-space-xs">
-                    {PAYMENT_METHODS.map((m) => (
-                      <button
-                        onClick={() => setMethod(m.key)}
-                        className={`p-space-sm rounded-xl text-center flex flex-col items-center gap-1 transition-all ${method === m.key ? 'bg-primary-container text-on-primary-container' : 'bg-surface-container-low text-on-surface-variant'}`}
-                        key={m.key}
-                      >
-                        <span className="material-symbols-outlined text-[20px]">{m.icon}</span>
-                        <span className="font-label-sm text-label-sm font-semibold">{m.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
                 <button
                   onClick={() => setConfirmOpen(true)}
                   className="w-full h-14 rounded-2xl bg-secondary text-on-secondary font-headline-sm text-headline-sm font-bold flex items-center justify-center gap-space-sm shadow-md hover:bg-primary active:scale-[0.99] transition-all"
@@ -1245,12 +1218,6 @@ export default function POS() {
             <div className="flex items-center justify-between font-label-md text-label-md text-on-surface-variant">
               <span>عدد الأصناف</span>
               <span className="text-on-surface font-semibold">{itemCount}</span>
-            </div>
-            <div className="flex items-center justify-between font-label-md text-label-md text-on-surface-variant">
-              <span>طريقة الدفع</span>
-              <span className="text-on-surface font-semibold">
-                {paymentLabel(method)}
-              </span>
             </div>
             <div className="flex items-center justify-between font-label-md text-label-md text-on-surface-variant">
               <span>
