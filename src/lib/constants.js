@@ -58,25 +58,13 @@ export const BRAND = {
   tagline: 'نظام إدارة الصيدلية',
 }
 
-export const PAYMENT_METHODS = [
-  {
-    key: 'cash',
-    label: 'نقدي',
-    icon: 'payments',
-  },
-  {
-    key: 'mada',
-    label: 'مدى / بطاقة',
-    icon: 'credit_card',
-  },
-  {
-    key: 'insurance',
-    label: 'تأمين صحي',
-    icon: 'health_and_safety',
-  },
-]
+const PAYMENT_LABELS = {
+  cash: 'نقدي',
+  mada: 'مدى / بطاقة',
+  insurance: 'تأمين صحي',
+}
 
 /**
- * Name of a sale's payment method, or null for older sales that didn't record one.
+ * Payment method saved on older invoices, or null. New sales don't record one.
  */
-export const paymentLabel = (key) => PAYMENT_METHODS.find((m) => m.key === key)?.label || null
+export const paymentLabel = (key) => PAYMENT_LABELS[key] || null

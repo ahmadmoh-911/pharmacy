@@ -7,7 +7,7 @@ import { useCurrentUser } from '../hooks/useCurrentUser'
 import { buildReport, exportReport, kpi, table } from '../lib/exportReport'
 import { formatLongDate, formatMoney, formatNumber } from '../lib/format'
 import { categoryIcon, computeProfit } from '../lib/stock'
-import { itemPacks, lineProfit, lineTotal } from '../lib/units'
+import { isReturned, itemPacks, lineProfit, lineTotal } from '../lib/units'
 
 const MONTHS = [
   'يناير',
@@ -69,7 +69,7 @@ export default function Analytics() {
   const { showToast } = useToast()
   const navigate = useNavigate()
   const { fullName } = useCurrentUser()
-  const sales = useLiveQuery(() => db.sales.toArray(), [], []) || []
+  const sales = useLiveQuery(() => db.sales.filter((s) => !isReturned(s)).toArray(), [], []) || []
   const products = useLiveQuery(() => db.products.toArray(), [], []) || []
   const batches = useLiveQuery(() => db.batches.toArray(), [], []) || []
 
@@ -239,7 +239,7 @@ export default function Analytics() {
   const handleExport = async () => {
     const periodLabel = PERIODS.find((p) => p.key === period)?.label || 'الفترة المحددة'
     const title = 'التقرير التحليلي — الأرباح والمبيعات'
-    const subtitle = `${fullName} • فترة: ${periodLabel} • ${formatLongDate(new Date().toISOString())}`
+    const subtitle = `${fullName ? `${fullName} • ` : ''}فترة: ${periodLabel} • ${formatLongDate(new Date().toISOString())}`
 
     const blocks = [
       `<div class="grid">
@@ -653,14 +653,6 @@ export default function Analytics() {
               المنتجات الـ 5 الأقوى تأثيراً على عوائد الصيدلية
             </span>
           </div>
-          <button
-            onClick={() =>
-              showToast('تصفية التقرير', 'يمكن تقييد النتائج حسب الفئة أو فترة مخصصة.', 'info')
-            }
-            className="w-8 h-8 rounded-full bg-surface-container flex items-center justify-center text-primary active:scale-90 transition-transform"
-          >
-            <span className="material-symbols-outlined text-[18px]">tune</span>
-          </button>
         </div>
         {topProducts.length === 0 ? (
           <p className="font-body-sm text-body-sm text-on-surface-variant bg-surface-container-low rounded-lg p-3 text-center">
@@ -720,7 +712,7 @@ export default function Analytics() {
             file_download
           </span>
           <span className="font-label-md text-label-md text-on-surface font-medium truncate">
-            تصدير التقرير التحليلي بصيغة PDF
+            تصدير التقرير التحليلي
           </span>
         </div>
         <button

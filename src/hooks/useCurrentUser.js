@@ -13,7 +13,7 @@ export function useCurrentUser() {
 
   return {
     role: (profile && profile.role) || 'admin',
-    fullName: (profile && profile.full_name) || 'د. سارة الجهني',
+    fullName: (profile && profile.full_name) || '',
     uid: (profile && profile.uid) || 'local-user',
   }
 }

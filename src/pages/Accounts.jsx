@@ -62,6 +62,7 @@ export default function Accounts() {
   const [query, setQuery] = useState('')
   const [voucherTarget, setVoucherTarget] = useState(null)
   const [statement, setStatement] = useState(null)
+  const [allVouchers, setAllVouchers] = useState(false)
 
   const [form, setForm] = useState({
     amount: '',
@@ -149,7 +150,7 @@ export default function Accounts() {
   const exportStatement = async () => {
     const accountsById = Object.fromEntries(accounts.map((a) => [a.id, a]))
     const title = 'كشف الحسابات والذمم المالية'
-    const subtitle = `${fullName} • ${formatLongDate(new Date().toISOString())}`
+    const subtitle = `${fullName ? `${fullName} • ` : ''}${formatLongDate(new Date().toISOString())}`
 
     const blocks = [
       `<div class="grid">
@@ -201,7 +202,7 @@ export default function Accounts() {
       <section className="flex items-center justify-between">
         <div className="flex items-center gap-space-xs">
           <span className="w-1.5 h-4 bg-primary rounded-full" />
-          <h1 className="font-headline-sm text-headline-sm text-on-surface">المركز المالي للفرع</h1>
+          <h1 className="font-headline-sm text-headline-sm text-on-surface">المركز المالي</h1>
         </div>
         <span className="font-label-sm text-label-sm text-primary font-medium flex items-center gap-0.5 bg-primary/10 px-2 py-1 rounded-full shrink-0">
           <span className="material-symbols-outlined text-[14px]">update</span>تحديث فوري
@@ -226,17 +227,6 @@ export default function Accounts() {
               <div className="w-11 h-11 rounded-xl bg-surface-container-lowest/15 flex items-center justify-center backdrop-blur-sm text-on-primary shadow-sm">
                 <span className="material-symbols-outlined text-2xl">account_balance_wallet</span>
               </div>
-            </div>
-            <div className="mt-space-md pt-space-xs flex items-center justify-between border-0 bg-black/10 px-3 py-1.5 rounded-lg">
-              <div className="flex items-center gap-1.5 text-on-primary">
-                <span className="material-symbols-outlined text-sm text-on-primary">
-                  trending_up
-                </span>
-                <span className="font-label-sm text-label-sm">+8.4% تدفقات نقدية هذا الشهر</span>
-              </div>
-              <span className="font-label-sm text-label-sm bg-on-primary/20 text-on-primary px-2 py-0.5 rounded-full font-semibold">
-                {snapshot.cash > 0 ? 'سيولة ممتازة' : 'سيولة محدودة'}
-              </span>
             </div>
           </div>
         ) : (
@@ -339,10 +329,10 @@ export default function Accounts() {
             className="flex flex-col items-center justify-center p-2.5 rounded-xl bg-surface-container-lowest text-on-surface shadow-sm active:scale-95 transition-all text-center gap-1.5"
           >
             <div className="w-10 h-10 rounded-full bg-tertiary-container/30 flex items-center justify-center text-tertiary">
-              <span className="material-symbols-outlined text-[20px]">picture_as_pdf</span>
+              <span className="material-symbols-outlined text-[20px]">description</span>
             </div>
             <span className="font-label-sm text-label-sm font-semibold leading-tight">
-              تصدير PDF
+              تصدير كشف
             </span>
           </button>
         </div>
@@ -471,7 +461,7 @@ export default function Accounts() {
                     <span
                       className={`font-label-sm text-label-sm ${isPayable ? 'text-error' : 'text-secondary'}`}
                     >
-                      {isPayable ? 'رصيد دائن (لنا ملزم بالدفع)' : 'مستحق القبض'}
+                      {isPayable ? 'مطلوب منك دفعه' : 'مستحق القبض'}
                     </span>
                     <div className="flex items-baseline gap-1">
                       <span
@@ -517,14 +507,14 @@ export default function Accounts() {
               آخر السندات المالية المقيدة
             </h2>
           </div>
-          <button
-            onClick={() =>
-              showToast('أرشيف السندات', `إجمالي السندات المسجلة: ${vouchers.length} سند.`, 'info')
-            }
-            className="font-label-sm text-label-sm text-primary font-semibold hover:underline flex items-center gap-0.5"
-          >
-            عرض الأرشيف<span className="material-symbols-outlined text-[14px]">chevron_left</span>
-          </button>
+          {vouchers.length > 4 && (
+            <button
+              onClick={() => setAllVouchers((v) => !v)}
+              className="font-label-sm text-label-sm text-primary font-semibold hover:underline"
+            >
+              {allVouchers ? 'عرض الأحدث فقط' : `عرض الكل (${vouchers.length})`}
+            </button>
+          )}
         </div>
         <div className="flex flex-col gap-space-xs">
           {vouchers.length === 0 && (
@@ -534,7 +524,7 @@ export default function Accounts() {
               </p>
             </div>
           )}
-          {vouchers.slice(0, 4).map((voucher) => (
+          {(allVouchers ? vouchers : vouchers.slice(0, 4)).map((voucher) => (
             <div
               className="flex items-center justify-between p-3 rounded-xl bg-surface-container-lowest shadow-sm hover:bg-surface-container-low transition-colors"
               key={voucher.id}
@@ -629,7 +619,7 @@ export default function Accounts() {
             />
           </div>
           <div className="grid grid-cols-3 gap-space-xs">
-            {['نقدي', 'شبكة مدى', 'تحويل بنكي'].map((method) => (
+            {['نقدي', 'بطاقة', 'تحويل بنكي'].map((method) => (
               <button
                 type="button"
                 onClick={() =>

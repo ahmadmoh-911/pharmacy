@@ -1,26 +1,23 @@
 import { useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db } from '../../db'
 import { expiryStatus, formatNumber } from '../../lib/format'
+import { getProductsWithStock } from '../../lib/stock'
 
 export default function NotificationsPanel({ open, onClose }) {
   const navigate = useNavigate()
 
   const alerts = useLiveQuery(
     async () => {
-      const products = await db.products.toArray()
+      const products = await getProductsWithStock()
       const rows = []
 
       for (const product of products) {
-        const stock = await db.computeTotalStock(product.id)
-        const expiry = await db.computeNearestExpiry(product.id)
+        const { stock, expiry } = product
         const _58 = product.low_stock_threshold ?? 20
         const status = expiryStatus(expiry)
         if (stock <= _58 || status.tone === 'error' || status.tone === 'warning') {
           rows.push({
             ...product,
-            stock,
-            expiry,
             exp: status,
           })
         }

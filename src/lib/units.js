@@ -145,13 +145,6 @@ export function stockInUnits(product, unit) {
 }
 
 /**
- * Batch stock (kept in packs) as whole units of the given kind.
- */
-export function batchStockInUnits(batch, product, unit) {
-  return wholeUnits(batch?.quantity, product, unit)
-}
-
-/**
  * Unit cost from the batch's own pack cost, or null when the batch has none.
  */
 export function getBatchUnitCost(batch, product, unit) {
@@ -188,6 +181,22 @@ export function getBatchUnitPrice(batch, product, unit) {
     unit,
   )
 }
+
+/**
+ * True for an invoice the customer gave back; it stays in the history but counts nowhere.
+ */
+export const isReturned = (sale) => !!sale?.returned_at
+
+/**
+ * What the invoice is called on screen. Older invoices have no number, only an id.
+ */
+export const invoiceLabel = (sale) =>
+  `#${
+    sale?.number ??
+    String(sale?.id || '')
+      .slice(0, 4)
+      .toUpperCase()
+  }`
 
 /**
  * How many packs a sold line took out of stock.

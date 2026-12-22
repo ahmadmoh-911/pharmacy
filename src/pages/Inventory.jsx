@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
+import ExpiryHint from '../components/ExpiryHint'
 import SupplierPicker from '../components/SupplierPicker'
 import Modal from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
 import { db } from '../db'
-import { expiryStatus, formatNumber } from '../lib/format'
+import { NO_EXPIRY, expiryStatus, formatNumber } from '../lib/format'
 import { normalizeBarcode, scanBarcode } from '../lib/scanner'
 import { categoryIcon, getProductsWithStock } from '../lib/stock'
 
@@ -23,8 +24,20 @@ const stripArabic = (value) =>
  */
 const stripLatin = (value) => String(value || '').replace(/[A-Za-z]+/g, '')
 
-const stockBadge = (stock, threshold) =>
-  stock <= (threshold ?? 2)
+const isRxCategory = (category) => category.includes('(Rx)')
+
+const stockBadge = (stock, threshold, expired) => {
+  if (expired > 0) {
+    return {
+      label:
+        expired >= stock
+          ? `منتهي الصلاحية • ${formatNumber(stock)} علبة`
+          : `${formatNumber(stock)} علبة، منها ${formatNumber(expired)} منتهية`,
+      cls: 'bg-error-container text-on-error-container',
+    }
+  }
+
+  return stock <= (threshold ?? 2)
     ? {
         label: `منخفض • ${formatNumber(stock)} علبة`,
         cls: 'bg-surface-variant text-on-surface-variant',
@@ -33,6 +46,7 @@ const stockBadge = (stock, threshold) =>
         label: `متوفر • ${formatNumber(stock)} علبة`,
         cls: 'bg-secondary-container text-on-secondary-container',
       }
+}
 
 const EMPTY_PRODUCT = {
   name: '',
@@ -100,6 +114,17 @@ export default function Inventory() {
   }
 
   const { showToast } = useToast()
+
+  // The main name keeps no Arabic letters; says so instead of dropping them silently.
+  const englishName = (value) => {
+    const name = stripArabic(value)
+
+    if (name !== value) {
+      showToast('الاسم الأساسي بالإنجليزي', 'اكتب الاسم العربي في الخانة التي تحته.', 'info')
+    }
+
+    return name
+  }
 
   useEffect(() => {
     if (location.state?.add === true) {
@@ -247,7 +272,10 @@ export default function Inventory() {
 
     setBatchForm(EMPTY_BATCH)
     setAddOpen(true)
-    showToast('تم التقاط الباركود', `أكمل بيانات الصنف الجديد (${code}) وسيُربط الرمز به عند الحفظ.`)
+    showToast(
+      'تم التقاط الباركود',
+      `أكمل بيانات الصنف الجديد (${code}) وسيُربط الرمز به عند الحفظ.`,
+    )
   }
 
   const scanIntoForm = async () => {
@@ -310,32 +338,36 @@ export default function Inventory() {
     }
 
     try {
-      const productId = await db.addProduct({
-        name: form.name.trim(),
-        scientific: form.scientific.trim(),
-        sku: form.sku.trim() || `SKU-${Date.now().toString().slice(-6)}`,
-        barcode: normalizeBarcode(form.barcode),
-        category: form.category,
-        price: form.price || 0,
-        cost: form.cost || null,
-        pack_strips: noPack ? 0 : strips,
-        pack_pills: noPack ? 0 : pills,
-        supplier: form.supplier.trim(),
-        low_stock_threshold: form.low_stock_threshold || 2,
-        shelf: batchForm.shelf,
-      })
-
-      if (batchForm.quantity) {
-        await db.addBatch({
-          product_id: productId,
-          batch_number: batchForm.batch_number || `${form.sku || 'BN'}-B1`,
-          quantity: batchForm.quantity,
-          expiry_date: batchForm.expiry_date || '2099-12-31',
+      // Both or neither, so a refused batch doesn't leave a product behind.
+      await db.transaction('rw', db.products, db.batches, db.syncQueue, async () => {
+        const productId = await db.addProduct({
+          name: form.name.trim(),
+          scientific: form.scientific.trim(),
+          sku: form.sku.trim() || `SKU-${Date.now().toString().slice(-6)}`,
+          barcode: normalizeBarcode(form.barcode),
+          category: form.category,
+          rx: isRxCategory(form.category),
+          price: form.price || 0,
+          cost: form.cost || null,
+          pack_strips: noPack ? 0 : strips,
+          pack_pills: noPack ? 0 : pills,
+          supplier: form.supplier.trim(),
+          low_stock_threshold: form.low_stock_threshold || 2,
           shelf: batchForm.shelf,
-          cost_per_unit: batchForm.cost_per_unit || null,
-          price_per_unit: batchForm.price_per_unit || null,
         })
-      }
+
+        if (batchForm.quantity) {
+          await db.addBatch({
+            product_id: productId,
+            batch_number: batchForm.batch_number || `${form.sku || 'BN'}-B1`,
+            quantity: batchForm.quantity,
+            expiry_date: batchForm.expiry_date || NO_EXPIRY,
+            shelf: batchForm.shelf,
+            cost_per_unit: batchForm.cost_per_unit || null,
+            price_per_unit: batchForm.price_per_unit || null,
+          })
+        }
+      })
 
       setAddOpen(false)
       showToast('تمت إضافة الصنف', 'تم إدراج الصنف ودفعته في المخزون المحلي بنجاح.')
@@ -363,7 +395,7 @@ export default function Inventory() {
         product_id: detail.id,
         batch_number: newBatch.batch_number || `${detail.sku || 'BN'}-B${_56.length + 1}`,
         quantity,
-        expiry_date: newBatch.expiry_date || '2099-12-31',
+        expiry_date: newBatch.expiry_date || NO_EXPIRY,
         shelf: newBatch.shelf || detail.shelf,
         cost_per_unit: newBatch.cost_per_unit || null,
         price_per_unit: newBatch.price_per_unit || null,
@@ -599,7 +631,9 @@ export default function Inventory() {
             <span className="material-symbols-outlined text-[18px]">
               {scanning ? 'progress_activity animate-spin' : 'photo_camera'}
             </span>
-            <span className="hidden sm:inline">{scanning ? 'جارٍ المسح...' : 'تشغيل الكاميرا'}</span>
+            <span className="hidden sm:inline">
+              {scanning ? 'جارٍ المسح...' : 'تشغيل الكاميرا'}
+            </span>
           </button>
         </div>
       </section>
@@ -624,7 +658,11 @@ export default function Inventory() {
       ) : (
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-space-sm">
           {filtered.map((product) => {
-            const badge = stockBadge(product.stock, product.low_stock_threshold)
+            const badge = stockBadge(
+              product.stock,
+              product.low_stock_threshold,
+              product.expired_stock,
+            )
             const isLow = product.stock <= (product.low_stock_threshold ?? 2)
 
             return (
@@ -699,6 +737,7 @@ export default function Inventory() {
                           cost: product.cost ?? '',
                           pack_strips: product.pack_strips || '',
                           pack_pills: product.pack_pills || '',
+                          supplier: product.supplier || '',
                           low_stock_threshold: product.low_stock_threshold || 2,
                         })
                       }
@@ -763,7 +802,7 @@ export default function Inventory() {
               onChange={(e) =>
                 setForm({
                   ...form,
-                  name: stripArabic(e.target.value),
+                  name: englishName(e.target.value),
                 })
               }
             />
@@ -992,6 +1031,7 @@ export default function Inventory() {
                 />
               </div>
             </div>
+            <ExpiryHint date={batchForm.expiry_date} />
             <div className="grid grid-cols-2 gap-space-xs">
               <div className="flex flex-col gap-1">
                 <label className="font-label-sm text-label-sm text-on-surface-variant">
@@ -1245,6 +1285,16 @@ export default function Inventory() {
                                 const value = Number(e.target.value)
 
                                 if (!Number.isNaN(value) && value !== Number(batch.quantity)) {
+                                  if (value < 0) {
+                                    e.target.value = batch.quantity
+                                    showToast(
+                                      'كمية غير صالحة',
+                                      'الكمية لا يمكن أن تكون سالبة.',
+                                      'warning',
+                                    )
+                                    return
+                                  }
+
                                   askQuantityChange(batch.id, value, Number(batch.quantity))
                                 }
                               }}
@@ -1355,6 +1405,7 @@ export default function Inventory() {
                   />
                 </div>
               </div>
+              <ExpiryHint date={newBatch.expiry_date} />
               <div className="grid grid-cols-2 gap-space-xs">
                 <div className="flex flex-col gap-1">
                   <label className="font-label-sm text-label-sm text-on-surface-variant">
@@ -1439,9 +1490,9 @@ export default function Inventory() {
                 </button>
               </div>
               <span className="font-label-sm text-label-sm text-on-surface-variant">
-                يُسجَّل وصول جديد كدفعة مستقلة تُعرض بجانب المخزون السابق، وتتاح عند البيع لاختيار البيع
-                منها أو من الدفعات القديمة. إن تُرك سعر الشراء فارغاً تُؤخذ التكلفة العامة للصنف، وكذلك
-                سعر البيع يُؤخذ من سعر الصنف إلا إذا حدّدت له سعراً خاصاً بهذه الدفعة.
+                يُسجَّل وصول جديد كدفعة مستقلة تُعرض بجانب المخزون السابق، وتتاح عند البيع لاختيار
+                البيع منها أو من الدفعات القديمة. إن تُرك سعر الشراء فارغاً تُؤخذ التكلفة العامة
+                للصنف، وكذلك سعر البيع يُؤخذ من سعر الصنف إلا إذا حدّدت له سعراً خاصاً بهذه الدفعة.
               </span>
             </form>
           </div>
@@ -1485,7 +1536,7 @@ export default function Inventory() {
                   onChange={(e) =>
                     setEditForm({
                       ...editForm,
-                      name: stripArabic(e.target.value),
+                      name: englishName(e.target.value),
                     })
                   }
                 />
@@ -1548,6 +1599,7 @@ export default function Inventory() {
                     setEditForm({
                       ...editForm,
                       category: e.target.value,
+                      rx: isRxCategory(e.target.value),
                     })
                   }
                 >

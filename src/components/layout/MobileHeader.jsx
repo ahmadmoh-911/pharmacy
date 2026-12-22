@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db } from '../../db'
 import { useCurrentUser } from '../../hooks/useCurrentUser'
 import { BRAND, NAV_ITEMS, SETTINGS_NAV } from '../../lib/constants'
 import { expiryStatus } from '../../lib/format'
 import { hasPermission } from '../../lib/roles'
+import { getProductsWithStock } from '../../lib/stock'
 import NotificationsPanel from './NotificationsPanel'
 
 function useSectionTitle() {
@@ -31,15 +31,13 @@ export default function MobileHeader() {
 
   const alertCount = useLiveQuery(
     async () => {
-      const products = await db.products.toArray()
+      const products = await getProductsWithStock()
       let count = 0
 
       for (const product of products) {
-        const _74 = await db.computeTotalStock(product.id)
-        const expiry = await db.computeNearestExpiry(product.id)
-        const status = expiryStatus(expiry)
+        const status = expiryStatus(product.expiry)
         if (
-          _74 <= (product.low_stock_threshold ?? 20) ||
+          product.stock <= (product.low_stock_threshold ?? 20) ||
           status.tone === 'error' ||
           status.tone === 'warning'
         ) {
