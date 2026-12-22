@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
+import BackupReminder from '../components/BackupReminder'
 import Modal from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
 import { db } from '../db'
@@ -13,6 +14,7 @@ import {
   distributeDiscount,
   getUnitCost,
   getUnitPrice,
+  isReturned,
   itemUnitLabel,
   lineProfit,
   packPerUnit,
@@ -95,6 +97,9 @@ export default function Dashboard() {
   const [invoice, setInvoice] = useState(null)
   const [editing, setEditing] = useState(false)
   const [editItems, setEditItems] = useState([])
+  const lineKeyRef = useRef(0)
+  const [returning, setReturning] = useState(false)
+  const [returnBusy, setReturnBusy] = useState(false)
   const [editTotal, setEditTotal] = useState('')
   const [productQuery, setProductQuery] = useState('')
   const [daysAgo, setDaysAgo] = useState(null)
@@ -129,6 +134,7 @@ export default function Dashboard() {
 
     setEditItems(
       (sale.items || []).map((it) => ({
+        key: ++lineKeyRef.current,
         product_id: it.product_id,
         name: it.name,
         unit: it.unit_type || 'pack',
@@ -160,10 +166,10 @@ export default function Dashboard() {
 
   const editDiscount = Math.max(0, editGross - finalTotal)
 
-  const patchItem = (productId, patch) =>
+  const patchItem = (key, patch) =>
     setEditItems((prev) =>
       prev.map((it) =>
-        it.product_id === productId
+        it.key === key
           ? {
               ...it,
               ...patch,
@@ -174,7 +180,7 @@ export default function Dashboard() {
 
   const changeQty = (item, qty) => {
     if (!(qty < 1)) {
-      patchItem(item.product_id, {
+      patchItem(item.key, {
         qty,
         amt: Number((item.unit_price * qty).toFixed(2)),
       })
@@ -191,7 +197,7 @@ export default function Dashboard() {
     const price = getUnitPrice(product, unit)
     const available = stockInUnits(product, unit)
 
-    patchItem(item.product_id, {
+    patchItem(item.key, {
       unit,
       unit_price: price,
       unit_cost: getUnitCost(product, unit),
@@ -202,11 +208,12 @@ export default function Dashboard() {
     })
   }
 
-  const removeItem = (productId) =>
-    setEditItems((prev) => prev.filter((it) => it.product_id !== productId))
+  const removeItem = (key) => setEditItems((prev) => prev.filter((it) => it.key !== key))
 
   const addProductToInvoice = (product) => {
-    const existing = editItems.find((it) => it.product_id === product.id)
+    const existing = editItems.find(
+      (it) => it.product_id === product.id && (it.unit || 'pack') === 'pack',
+    )
 
     if (existing) {
       changeQty(existing, existing.qty + 1)
@@ -215,6 +222,7 @@ export default function Dashboard() {
       setEditItems((prev) => [
         ...prev,
         {
+          key: ++lineKeyRef.current,
           product_id: product.id,
           name: product.name,
           unit: 'pack',
@@ -285,9 +293,28 @@ export default function Dashboard() {
     }
   }
 
+  const confirmReturn = async () => {
+    setReturnBusy(true)
+
+    try {
+      const sale = await db.returnSale(invoice.id)
+      setReturning(false)
+      setInvoice(null)
+      showToast(
+        'تم إرجاع الفاتورة',
+        `أعد للزبون ${formatNumber(sale.total)} ₪. رجعت الكميات للمخزون وأُزيلت الفاتورة من المبيعات والربح.`,
+      )
+    } catch (err) {
+      showToast('تعذر إرجاع الفاتورة', err.message, 'error')
+    } finally {
+      setReturnBusy(false)
+    }
+  }
+
   const data = useLiveQuery(
     async () => {
-      const sales = await db.sales.toArray()
+      const allSales = await db.sales.toArray()
+      const sales = allSales.filter((s) => !isReturned(s))
       const products = await getProductsWithStock()
       const productsById = Object.fromEntries(products.map((p) => [p.id, p]))
       const batches = await db.batches.filter((b) => b.quantity > 0).toArray()
@@ -343,7 +370,7 @@ export default function Dashboard() {
         .sort((a, b) => new Date(a.expiry_date) - new Date(b.expiry_date))
         .slice(0, 6)
 
-      const recentSales = [...sales]
+      const recentSales = [...allSales]
         .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
         .slice(0, 4)
 
@@ -383,7 +410,7 @@ export default function Dashboard() {
         topProducts,
         products,
         totalProducts: products.length,
-        sales,
+        sales: allSales,
         todayStart: new Date(todayStart),
       }
     },
@@ -483,9 +510,10 @@ export default function Dashboard() {
       })
       .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
 
-    const revenue = daySales.reduce((sum, s) => sum + Number(s.total || 0), 0)
+    const counted = daySales.filter((s) => !isReturned(s))
+    const revenue = counted.reduce((sum, s) => sum + Number(s.total || 0), 0)
 
-    const profit = daySales.reduce((sum, s) => {
+    const profit = counted.reduce((sum, s) => {
       for (const item of s.items || []) {
         sum += lineProfit(item, byId[item.product_id])
       }
@@ -493,7 +521,7 @@ export default function Dashboard() {
       return sum
     }, 0)
 
-    const itemCount = daySales.reduce((sum, s) => sum + (s.items || []).length, 0)
+    const itemCount = counted.reduce((sum, s) => sum + (s.items || []).length, 0)
 
     return {
       start,
@@ -501,7 +529,7 @@ export default function Dashboard() {
       dSales: daySales,
       revenue,
       profit,
-      count: daySales.length,
+      count: counted.length,
       counts: itemCount,
     }
   }, [daysAgo, data])
@@ -535,7 +563,9 @@ export default function Dashboard() {
   }).join(`
 `)
 
-  const lowStockText = data.lowStock.slice(0, 6).map((p) => `${p.name} (${formatNumber(p.stock)} علبة)`).join(`
+  const lowStockText = data.lowStock
+    .slice(0, 6)
+    .map((p) => `${p.name} (${formatNumber(p.stock)} علبة)`).join(`
 `)
 
   const percentChange = (current, previous) =>
@@ -587,6 +617,7 @@ export default function Dashboard() {
           </div>
         </div>
       </section>
+      <BackupReminder />
       <section className="flex flex-col gap-space-sm">
         <div className="flex items-center justify-between px-space-xs">
           <div className="flex items-center gap-space-xs">
@@ -954,6 +985,7 @@ export default function Dashboard() {
                           </span>
                           <span className="font-label-sm text-label-sm text-on-surface-variant">
                             {formatTime(sale.created_at)} • {sale.items?.length || 0} صنف
+                            {isReturned(sale) && <b className="text-error"> • مرتجعة</b>}
                           </span>
                         </div>
                       </div>
@@ -1071,8 +1103,10 @@ export default function Dashboard() {
                         <span className="font-label-lg text-label-lg text-on-surface font-bold truncate">
                           فاتورة #{String(sale.id).slice(0, 4).toUpperCase()}
                         </span>
-                        <span className="bg-secondary-container text-on-secondary-container font-label-sm text-label-sm px-2 py-0.5 rounded-full flex-shrink-0">
-                          مكتملة
+                        <span
+                          className={`font-label-sm text-label-sm px-2 py-0.5 rounded-full flex-shrink-0 ${isReturned(sale) ? 'bg-error-container text-on-error-container' : 'bg-secondary-container text-on-secondary-container'}`}
+                        >
+                          {isReturned(sale) ? 'مرتجعة' : 'مكتملة'}
                         </span>
                       </div>
                       <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
@@ -1214,21 +1248,38 @@ export default function Dashboard() {
               >
                 إغلاق
               </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setEditing(true)
-                }}
-                className="flex-1 h-12 rounded-xl bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all"
-              >
-                <span className="material-symbols-outlined text-[18px]">edit</span>تعديل الفاتورة
-              </button>
+              {!isReturned(invoice) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setReturning(true)}
+                    className="h-12 px-4 rounded-xl bg-error-container text-on-error-container font-label-lg text-label-lg font-semibold flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">undo</span>إرجاع
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setEditing(true)
+                    }}
+                    className="flex-1 h-12 rounded-xl bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">edit</span>تعديل
+                    الفاتورة
+                  </button>
+                </>
+              )}
             </>
           )
         }
       >
         <div className="flex flex-col gap-space-sm">
+          {isReturned(invoice) && (
+            <div className="bg-error-container/40 rounded-xl p-space-sm font-label-md text-label-md text-on-error-container font-semibold">
+              فاتورة مرتجعة في {formatDateTime(invoice.returned_at)} — لا تُحسب في المبيعات والربح.
+            </div>
+          )}
           {editing && (
             <div className="relative">
               <span className="absolute inset-y-0 right-3 flex items-center pointer-events-none text-on-surface-variant">
@@ -1276,7 +1327,7 @@ export default function Dashboard() {
                 return (
                   <div
                     className="flex flex-col gap-2 p-space-sm bg-surface-container-low rounded-xl"
-                    key={item.product_id}
+                    key={item.key}
                   >
                     <div className="flex items-center justify-between gap-space-xs">
                       <span className="font-label-md text-label-md text-on-surface font-semibold truncate">
@@ -1331,7 +1382,7 @@ export default function Dashboard() {
                         </span>
                       )}
                       <button
-                        onClick={() => removeItem(item.product_id)}
+                        onClick={() => removeItem(item.key)}
                         aria-label="حذف الصنف"
                         className="w-8 h-8 rounded-lg bg-error-container/40 text-error flex items-center justify-center active:scale-95 transition-transform"
                       >
@@ -1472,6 +1523,37 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
+      </Modal>
+      <Modal
+        open={returning && !!invoice}
+        onClose={() => setReturning(false)}
+        title="إرجاع الفاتورة كاملة"
+        subtitle={invoice ? `الفاتورة #${String(invoice.id).slice(0, 4).toUpperCase()}` : ''}
+        icon="undo"
+        iconClass="bg-error-container/40 text-error"
+        footer={
+          <>
+            <button
+              onClick={() => setReturning(false)}
+              className="h-12 px-5 rounded-xl bg-surface-container-highest text-on-surface font-label-lg text-label-lg font-semibold active:scale-95 transition-transform"
+            >
+              إلغاء
+            </button>
+            <button
+              onClick={confirmReturn}
+              disabled={returnBusy}
+              className="flex-1 h-12 rounded-xl bg-error text-on-error font-label-lg text-label-lg font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all disabled:opacity-60"
+            >
+              <span className="material-symbols-outlined text-[18px]">undo</span>تأكيد الإرجاع
+            </button>
+          </>
+        }
+      >
+        <p className="font-body-md text-body-md text-on-surface-variant leading-relaxed">
+          ستعيد للزبون <b className="text-on-surface">{formatNumber(invoice?.total || 0)} ₪</b>،
+          وترجع كل الأصناف إلى المخزون. تبقى الفاتورة في السجل بعلامة «مرتجعة»، ولا يمكن التراجع عن
+          الإرجاع. لإرجاع جزء من الفاتورة فقط استخدم «تعديل الفاتورة».
+        </p>
       </Modal>
     </div>
   )

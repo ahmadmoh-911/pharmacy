@@ -7,7 +7,7 @@ import { useCurrentUser } from '../hooks/useCurrentUser'
 import { buildReport, exportReport, kpi, table } from '../lib/exportReport'
 import { formatLongDate, formatMoney, formatNumber } from '../lib/format'
 import { categoryIcon, computeProfit } from '../lib/stock'
-import { itemPacks, lineProfit, lineTotal } from '../lib/units'
+import { isReturned, itemPacks, lineProfit, lineTotal } from '../lib/units'
 
 const MONTHS = [
   'يناير',
@@ -69,7 +69,7 @@ export default function Analytics() {
   const { showToast } = useToast()
   const navigate = useNavigate()
   const { fullName } = useCurrentUser()
-  const sales = useLiveQuery(() => db.sales.toArray(), [], []) || []
+  const sales = useLiveQuery(() => db.sales.filter((s) => !isReturned(s)).toArray(), [], []) || []
   const products = useLiveQuery(() => db.products.toArray(), [], []) || []
   const batches = useLiveQuery(() => db.batches.toArray(), [], []) || []
 

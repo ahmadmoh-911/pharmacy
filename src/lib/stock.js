@@ -6,20 +6,13 @@ import { lineProfit } from './units'
  * All products with their total stock and nearest expiry date.
  */
 export async function getProductsWithStock() {
-  const products = await db.products.toArray()
-  const rows = []
+  const [products, summary] = await Promise.all([db.products.toArray(), db.stockByProduct()])
 
-  for (const product of products) {
-    const stock = await db.computeTotalStock(product.id)
-    const expiry = await db.computeNearestExpiry(product.id)
-    rows.push({
-      ...product,
-      stock,
-      expiry,
-    })
-  }
-
-  return rows
+  return products.map((product) => ({
+    ...product,
+    stock: summary[product.id]?.stock || 0,
+    expiry: summary[product.id]?.expiry || null,
+  }))
 }
 
 /**

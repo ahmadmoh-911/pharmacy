@@ -1,12 +1,12 @@
 import { useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Capacitor } from '@capacitor/core'
-import { Directory, Filesystem } from '@capacitor/filesystem'
-import { Share } from '@capacitor/share'
 import { db } from '../db'
+import AutoBackupCard from '../components/AutoBackupCard'
 import Modal from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
 import { useCurrentUser } from '../hooks/useCurrentUser'
+import { shareBackup } from '../lib/backup'
 
 const CONTACT = {
   name: 'أحمد المصري',
@@ -83,40 +83,8 @@ export default function Settings() {
     if (exporting) return
     setExporting(true)
     try {
-      const data = await db.exportAllData()
-      const json = JSON.stringify(data)
-      const stamp = new Date().toISOString().slice(0, 10)
-      const filename = `pharmapro-backup-${stamp}.json`
-      if (Capacitor.isNativePlatform()) {
-        const bytes = new TextEncoder().encode(json)
-        let binary = ''
-        for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i])
-        let uri = null
-        try {
-          const res = await Filesystem.writeFile({
-            path: filename,
-            data: btoa(binary),
-            directory: Directory.Documents,
-          })
-          uri = res.uri
-        } catch (fsErr) {
-          const res = await Filesystem.writeFile({
-            path: filename,
-            data: btoa(binary),
-            directory: Directory.Cache,
-          })
-          uri = res.uri
-        }
-        await Share.share({ title: filename, url: uri })
-      } else {
-        const blob = new Blob([json], { type: 'application/json' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = filename
-        a.click()
-        URL.revokeObjectURL(url)
-      }
+      const filename = await shareBackup()
+      if (!filename) return
       showToast('تم إصدار ملف البيانات', `تم إنشاء "${filename}" — احفظه أو أرسله لينقل بياناتك للجهاز الآخر.`)
     } catch (err) {
       showToast('تعذر التصدير', err?.message || 'حدث خطأ غير متوقع أثناء إنشاء الملف.', 'error')
@@ -256,6 +224,8 @@ export default function Settings() {
           <span className="font-headline-sm text-headline-sm text-on-surface">النسخ الاحتياطي ونقل البيانات</span>
         </div>
         <div className="bg-surface-container-lowest rounded-3xl p-5 shadow-sm border border-outline-variant/15 flex flex-col gap-space-md">
+          <AutoBackupCard />
+          <div className="border-t border-outline-variant/15" />
           {/* Export */}
           <div className="flex items-center justify-between gap-space-sm">
             <div className="flex items-center gap-space-sm min-w-0">

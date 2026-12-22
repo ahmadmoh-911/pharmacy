@@ -5,6 +5,7 @@ import { BarcodeScanner } from '@capacitor-mlkit/barcode-scanning'
 import SplashScreen from './components/SplashScreen'
 import AppLayout from './components/layout/AppLayout'
 import { db } from './db'
+import { runAutoBackup } from './lib/backup'
 
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 
@@ -58,7 +59,11 @@ export default function App() {
   useEffect(() => {
     const roll = () => {
       db.rollDay().catch((err) => console.warn('[daily] rollover failed', err))
+      runAutoBackup().catch((err) => console.warn('[backup] automatic copy failed', err))
     }
+
+    // Asks the browser not to clear the data when the device runs low on space.
+    navigator.storage?.persist?.().catch(() => {})
 
     roll()
     const interval = setInterval(roll, 30000)
