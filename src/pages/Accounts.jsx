@@ -38,7 +38,7 @@ function statusBadge(account) {
       }
     case 'approved':
       return {
-        label: 'مطالبات معتمدة',
+        label: 'موافق عليها',
         cls: 'bg-secondary-container text-on-secondary-container',
         icon: 'verified',
       }
@@ -49,13 +49,16 @@ function statusBadge(account) {
         icon: 'check_circle',
       }
     default:
-      return {
-        label: account.detail || 'نشط',
-        cls: 'bg-surface-container text-on-surface-variant',
-        icon: 'receipt_long',
-      }
+      return null
   }
 }
+
+const CATEGORY_LABELS = { supplier: 'مورد', customer: 'عميل', insurance: 'تأمين' }
+
+const describeAccount = (account) =>
+  [account.sublabel || CATEGORY_LABELS[account.category], account.code && `كود ${account.code}`]
+    .filter(Boolean)
+    .join(' · ')
 
 export default function Accounts() {
   const [filter, setFilter] = useState('all')
@@ -73,7 +76,8 @@ export default function Accounts() {
   const { showToast } = useToast()
   const { fullName } = useCurrentUser()
   const snapshot = useLiveQuery(() => db.computeFinancialSnapshot(), [], null)
-  const accounts = useLiveQuery(() => db.accounts.toArray(), [], []) || []
+  const loadedAccounts = useLiveQuery(() => db.accounts.toArray())
+  const accounts = loadedAccounts || []
 
   const vouchers =
     useLiveQuery(() => db.vouchers.orderBy('created_at').reverse().toArray(), [], []) || []
@@ -102,6 +106,24 @@ export default function Accounts() {
       method: 'نقدي',
       note: '',
     })
+  }
+
+  const voucherAccounts = (type) =>
+    accounts.filter(
+      (a) =>
+        a.debt_type === (type === 'payment' ? 'payable' : 'receivable') && Number(a.balance) > 0,
+    )
+
+  const startVoucher = (type) => {
+    const [first] = voucherAccounts(type)
+
+    if (first) {
+      openVoucher(first, type)
+    } else if (type === 'payment') {
+      showToast('لا يوجد مبلغ للدفع', 'لا يوجد مورد له مبلغ مطلوب منك الآن.', 'info')
+    } else {
+      showToast('لا يوجد مبلغ للقبض', 'لا يوجد حساب عليه مبلغ لك الآن.', 'info')
+    }
   }
 
   const submitVoucher = async (e) => {
@@ -139,8 +161,8 @@ export default function Accounts() {
       setVoucherTarget(null)
 
       showToast(
-        voucherTarget.type === 'payment' ? 'تم تسجيل سند الصرف' : 'تم تسجيل سند القبض',
-        `سند ${voucherTarget.type === 'payment' ? 'صرف #PV' : 'قبض #RC'} بمبلغ ${formatNumber(amount)} ₪ (${form.method}).`,
+        voucherTarget.type === 'payment' ? 'تم تسجيل الدفعة' : 'تم تسجيل القبض',
+        `${voucherTarget.type === 'payment' ? 'دفعت' : 'قبضت'} ${formatNumber(amount)} ₪ (${form.method}).`,
       )
     } catch (err) {
       showToast('تعذر التسجيل', err.message, 'error')
@@ -149,7 +171,7 @@ export default function Accounts() {
 
   const exportStatement = async () => {
     const accountsById = Object.fromEntries(accounts.map((a) => [a.id, a]))
-    const title = 'كشف الحسابات والذمم المالية'
+    const title = 'كشف الحسابات'
     const subtitle = `${fullName ? `${fullName} • ` : ''}${formatLongDate(new Date().toISOString())}`
 
     const blocks = [
@@ -157,19 +179,19 @@ export default function Accounts() {
         ${kpi('الرصيد النقدي المتوفر', formatMoney(snapshot?.cash ?? 0))}
         ${kpi('إجمالي المستحقات', formatMoney(snapshot?.receivables ?? 0))}
         ${kpi('عدد الحسابات', String(accounts.length))}
-        ${kpi('عدد السندات المسجلة', String(vouchers.length))}
+        ${kpi('عدد الدفعات المسجلة', String(vouchers.length))}
       </div>`,
       '<div class="sec">الحسابات والموردون</div>',
       table(
         ['الحساب', 'التصنيف', 'الرصيد ₪', 'الحالة'],
         accounts.map((a) => [a.name, a.category, formatNumber(a.balance), statusBadge(a).label]),
       ),
-      '<div class="sec">آخر السندات (قبض / صرف)</div>',
+      '<div class="sec">آخر الدفعات</div>',
       table(
         ['النوع', 'الحساب', 'المبلغ ₪', 'الطريقة', 'التاريخ'],
         vouchers.slice(0, 30).map((v) => {
           return [
-            v.type === 'receipt' ? 'سند قبض' : 'سند صرف',
+            v.type === 'receipt' ? 'قبض' : 'دفعة',
             accountsById[v.account_id]?.name || '—',
             formatNumber(v.amount),
             v.method || '—',
@@ -199,156 +221,47 @@ export default function Accounts() {
 
   return (
     <div className="flex flex-col gap-space-md p-space-md">
-      <section className="flex items-center justify-between">
-        <div className="flex items-center gap-space-xs">
-          <span className="w-1.5 h-4 bg-primary rounded-full" />
-          <h1 className="font-headline-sm text-headline-sm text-on-surface">المركز المالي</h1>
+      <h1 className="hidden lg:block text-headline-md text-on-surface">الحسابات</h1>
+      <section className="grid grid-cols-2 lg:grid-cols-3 gap-space-sm">
+        <div className="col-span-2 lg:col-span-1 bg-primary text-on-primary rounded-2xl p-space-md shadow-sm">
+          <p className="text-body-md opacity-90">النقد الموجود</p>
+          <p className="text-[30px] leading-[44px] font-bold">
+            {snapshot ? `${formatNumber(snapshot.cash)} ₪` : '...'}
+          </p>
         </div>
-        <span className="font-label-sm text-label-sm text-primary font-medium flex items-center gap-0.5 bg-primary/10 px-2 py-1 rounded-full shrink-0">
-          <span className="material-symbols-outlined text-[14px]">update</span>تحديث فوري
-        </span>
+        <div className="bg-surface-container-lowest p-space-md rounded-2xl shadow-sm">
+          <p className="text-body-md text-on-surface-variant">لنا عند الناس</p>
+          <p className="text-headline-md font-bold text-secondary">
+            {formatNumber(snapshot?.receivables ?? 0)} ₪
+          </p>
+        </div>
+        <div className="bg-surface-container-lowest p-space-md rounded-2xl shadow-sm">
+          <p className="text-body-md text-on-surface-variant">علينا للموردين</p>
+          <p className="text-headline-md font-bold text-error">
+            {formatNumber(snapshot?.payables ?? 0)} ₪
+          </p>
+        </div>
       </section>
-      <div className="grid grid-cols-1 gap-space-sm">
-        {snapshot ? (
-          <div className="relative overflow-hidden bg-primary text-on-primary rounded-xl p-space-md shadow-md">
-            <div className="absolute -left-6 -bottom-6 w-28 h-28 bg-white/10 rounded-full blur-xl pointer-events-none" />
-            <div className="flex items-start justify-between relative z-10">
-              <div className="flex flex-col gap-1">
-                <span className="font-label-md text-label-md text-on-primary opacity-90">
-                  الرصيد النقدي المتوفر (الخزينة والبنك)
-                </span>
-                <div className="flex items-baseline gap-1.5 mt-0.5">
-                  <span className="font-headline-lg-mobile text-headline-lg-mobile font-bold tracking-tight">
-                    {formatNumber(snapshot.cash)}
-                  </span>
-                  <span className="font-label-sm text-label-sm text-on-primary">₪</span>
-                </div>
-              </div>
-              <div className="w-11 h-11 rounded-xl bg-surface-container-lowest/15 flex items-center justify-center backdrop-blur-sm text-on-primary shadow-sm">
-                <span className="material-symbols-outlined text-2xl">account_balance_wallet</span>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="h-32 bg-primary/80 rounded-xl animate-pulse flex items-center justify-center text-on-primary/70 text-headline-sm">
-            جاري احتساب المركز المالي...
-          </div>
-        )}
-        <div className="grid grid-cols-2 gap-space-sm">
-          <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col justify-between relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-1 h-full bg-secondary" />
-            <div className="flex items-center justify-between">
-              <span className="font-label-sm text-label-sm text-on-surface-variant font-medium">
-                مستحقات لنا
-              </span>
-              <div className="w-7 h-7 rounded-lg bg-secondary-container/40 flex items-center justify-center text-secondary">
-                <span className="material-symbols-outlined text-[18px]">call_received</span>
-              </div>
-            </div>
-            <div className="mt-space-sm">
-              <div className="flex items-baseline gap-1">
-                <span className="font-headline-sm text-headline-sm font-bold text-on-surface">
-                  {formatNumber(snapshot?.receivables ?? 0)}
-                </span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant">₪</span>
-              </div>
-              <span className="font-label-sm text-label-sm text-secondary block mt-0.5">
-                تأمين وعملاء
-              </span>
-            </div>
-          </div>
-          <div className="bg-surface-container-lowest p-space-md rounded-xl shadow-sm flex flex-col justify-between relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-1 h-full bg-error" />
-            <div className="flex items-center justify-between">
-              <span className="font-label-sm text-label-sm text-on-surface-variant font-medium">
-                التزامات للموردين
-              </span>
-              <div className="w-7 h-7 rounded-lg bg-error-container/60 flex items-center justify-center text-error">
-                <span className="material-symbols-outlined text-[18px]">call_made</span>
-              </div>
-            </div>
-            <div className="mt-space-sm">
-              <div className="flex items-baseline gap-1">
-                <span className="font-headline-sm text-headline-sm font-bold text-on-surface">
-                  {formatNumber(snapshot?.payables ?? 0)}
-                </span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant">₪</span>
-              </div>
-              <span className="font-label-sm text-label-sm text-error block mt-0.5">
-                مستودعات وشركات
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className="flex flex-col gap-space-xs">
-        <span className="font-label-sm text-label-sm text-on-surface-variant px-1 font-medium">
-          إجراءات الحسابات السريعة
-        </span>
-        <div className="grid grid-cols-3 gap-space-xs">
+      <div className="grid grid-cols-3 gap-space-xs">
+        {[
+          { label: 'دفع لمورد', icon: 'upload', onClick: () => startVoucher('payment') },
+          { label: 'قبض مبلغ', icon: 'download', onClick: () => startVoucher('receipt') },
+          { label: 'تصدير كشف', icon: 'description', onClick: exportStatement },
+        ].map((action) => (
           <button
-            onClick={() => {
-              const account = accounts.find((a) => a.debt_type === 'payable')
-
-              if (account) {
-                openVoucher(account, 'payment')
-              } else {
-                showToast('لا توجد حسابات', 'أضف حساب مورد أولاً.', 'info')
-              }
-            }}
-            className="flex flex-col items-center justify-center p-2.5 rounded-xl bg-surface-container-lowest text-on-surface shadow-sm active:scale-95 transition-all text-center gap-1.5"
+            onClick={action.onClick}
+            className="min-h-[5rem] p-space-xs rounded-xl bg-surface-container-lowest text-on-surface shadow-sm flex flex-col items-center justify-center gap-1 text-center active:scale-95 transition-transform"
+            key={action.label}
           >
-            <div className="w-10 h-10 rounded-full bg-error-container/40 flex items-center justify-center text-error">
-              <span className="material-symbols-outlined text-[20px]">upload</span>
-            </div>
-            <span className="font-label-sm text-label-sm font-semibold leading-tight">
-              سند صرف مورد
+            <span className="w-10 h-10 rounded-full bg-primary/10 text-primary flex items-center justify-center">
+              <span className="material-symbols-outlined text-[22px]">{action.icon}</span>
             </span>
+            <span className="text-label-md">{action.label}</span>
           </button>
-          <button
-            onClick={() => {
-              const account = accounts.find((a) => a.debt_type === 'receivable')
-
-              if (account) {
-                openVoucher(account, 'receipt')
-              } else {
-                showToast('لا توجد حسابات', 'أضف حساب مستحق لنا أولاً.', 'info')
-              }
-            }}
-            className="flex flex-col items-center justify-center p-2.5 rounded-xl bg-surface-container-lowest text-on-surface shadow-sm active:scale-95 transition-all text-center gap-1.5"
-          >
-            <div className="w-10 h-10 rounded-full bg-secondary-container/40 flex items-center justify-center text-secondary">
-              <span className="material-symbols-outlined text-[20px]">download</span>
-            </div>
-            <span className="font-label-sm text-label-sm font-semibold leading-tight">
-              سند قبض مالي
-            </span>
-          </button>
-          <button
-            onClick={exportStatement}
-            className="flex flex-col items-center justify-center p-2.5 rounded-xl bg-surface-container-lowest text-on-surface shadow-sm active:scale-95 transition-all text-center gap-1.5"
-          >
-            <div className="w-10 h-10 rounded-full bg-tertiary-container/30 flex items-center justify-center text-tertiary">
-              <span className="material-symbols-outlined text-[20px]">description</span>
-            </div>
-            <span className="font-label-sm text-label-sm font-semibold leading-tight">
-              تصدير كشف
-            </span>
-          </button>
-        </div>
+        ))}
       </div>
       <div className="flex flex-col gap-space-sm mt-1">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-space-xs">
-            <span className="w-1.5 h-4 bg-tertiary rounded-full" />
-            <h2 className="font-headline-sm text-headline-sm text-on-surface">
-              كشوفات الذمم المالية
-            </h2>
-          </div>
-          <span className="font-label-sm text-label-sm text-on-surface-variant bg-surface-container px-2 py-0.5 rounded-full">
-            {filtered.length} حسابات معروضة
-          </span>
-        </div>
+        <h2 className="text-headline-sm font-bold text-on-surface">حسابات الأشخاص والشركات</h2>
         <div className="flex items-center p-1 bg-surface-container rounded-xl gap-1 overflow-x-auto scrollbar-hide">
           {[
             {
@@ -357,20 +270,20 @@ export default function Accounts() {
             },
             {
               key: 'supplier',
-              label: 'حسابات الموردين',
+              label: 'الموردون',
             },
             {
               key: 'customer',
-              label: 'حسابات العملاء',
+              label: 'العملاء',
             },
             {
               key: 'insurance',
-              label: 'مطالبات التأمين',
+              label: 'التأمين',
             },
           ].map((tab) => (
             <button
               onClick={() => setFilter(tab.key)}
-              className={`flex-1 shrink-0 py-1.5 px-2 text-center rounded-lg font-label-sm text-label-sm font-semibold transition-all ${filter === tab.key ? 'bg-surface-container-lowest text-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}
+              className={`flex-1 shrink-0 min-h-[2.5rem] px-2 text-center rounded-lg text-label-lg transition-all ${filter === tab.key ? 'bg-surface-container-lowest text-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}
               key={tab.key}
             >
               {tab.label}
@@ -382,28 +295,25 @@ export default function Accounts() {
             <span className="material-symbols-outlined text-[20px]">search</span>
           </div>
           <input
-            className="w-full h-11 bg-surface-container-lowest text-on-surface pr-10 pl-4 rounded-xl text-body-sm font-body-sm shadow-sm outline-none placeholder:text-outline focus:bg-surface-container-low transition-colors"
-            placeholder="البحث برقم الحساب، اسم المورد أو الجهة..."
+            className="w-full h-12 pr-11 pl-4 rounded-xl bg-surface-container-lowest text-body-lg text-on-surface"
+            placeholder="ابحث بالاسم"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <div className="flex flex-col gap-space-sm">
-          {filtered.length === 0 && (
-            <div
-              className="hidden flex-col items-center justify-center py-10 bg-surface-container-lowest rounded-xl shadow-sm text-center px-4"
-              style={{
-                display: 'flex',
-              }}
-            >
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-space-sm">
+          {loadedAccounts && filtered.length === 0 && (
+            <div className="flex flex-col items-center justify-center py-10 bg-surface-container-lowest rounded-xl shadow-sm text-center px-4 lg:col-span-2">
               <div className="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center text-outline mb-2">
                 <span className="material-symbols-outlined text-3xl">search_off</span>
               </div>
               <p className="font-label-lg text-label-lg font-bold text-on-surface">
-                لا توجد حسابات مطابقة للبحث
+                {accounts.length === 0 ? 'لا توجد حسابات بعد' : 'لا توجد حسابات مطابقة'}
               </p>
               <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">
-                يرجى تعديل مصطلح البحث أو إزالة التصفية.
+                {accounts.length === 0
+                  ? 'أضف أول مورد من شاشة الموردين وسيظهر حسابه هنا.'
+                  : 'جرّب اسماً آخر أو اختر «الكل».'}
               </p>
             </div>
           )}
@@ -417,51 +327,53 @@ export default function Accounts() {
                 className="flex flex-col p-space-md rounded-xl bg-surface-container-lowest shadow-sm transition-all hover:shadow-md"
                 key={account.id}
               >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-space-sm">
+                <div className="flex items-start justify-between gap-space-sm">
+                  <div className="flex items-start gap-space-sm min-w-0">
                     <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center text-primary font-bold ${style.iconClass}`}
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${style.iconClass}`}
                     >
                       <span className="material-symbols-outlined text-[22px]">{style.icon}</span>
                     </div>
-                    <div className="flex flex-col">
-                      <span className="font-label-lg text-label-lg text-on-surface font-semibold">
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-body-lg font-semibold text-on-surface break-words">
                         {account.name}
                       </span>
-                      <span className="font-body-sm text-body-sm text-on-surface-variant">
-                        {account.sublabel} • كود #{account.code}
+                      <span className="text-body-sm text-on-surface-variant break-words">
+                        {describeAccount(account)}
                       </span>
                     </div>
                   </div>
-                  <span
-                    className={`font-label-sm text-label-sm font-semibold px-2.5 py-1 rounded-full flex items-center gap-1 shrink-0 ${badge.cls}`}
-                  >
-                    <span className="material-symbols-outlined text-[14px]">{badge.icon}</span>
-                    {badge.label}
-                  </span>
+                  {badge && (
+                    <span
+                      className={`text-label-md px-2.5 py-1 rounded-full flex items-center gap-1 shrink-0 ${badge.cls}`}
+                    >
+                      <span className="material-symbols-outlined text-[16px]">{badge.icon}</span>
+                      {badge.label}
+                    </span>
+                  )}
                 </div>
-                <div className="mt-space-md pt-space-xs flex items-center justify-between bg-surface-container-low/50 p-2.5 rounded-lg">
+                <div className="mt-space-sm flex items-end justify-between gap-space-sm bg-surface-container-low p-space-sm rounded-lg">
                   <div className="flex flex-col">
                     <span className="font-label-sm text-label-sm text-on-surface-variant">
                       {account.last_payment
-                        ? 'الدفعة السابقة سُددت'
+                        ? 'آخر دفعة'
                         : account.due_date
                           ? 'تاريخ الاستحقاق'
-                          : 'التفاصيل'}
+                          : account.detail && 'ملاحظة'}
                     </span>
                     <span className="font-label-md text-label-md text-on-surface font-medium">
                       {account.last_payment
                         ? `${formatNumber(account.last_payment)} ₪`
                         : account.due_date
                           ? formatShortDate(account.due_date)
-                          : account.detail || '—'}
+                          : account.detail}
                     </span>
                   </div>
                   <div className="flex flex-col items-end">
                     <span
                       className={`font-label-sm text-label-sm ${isPayable ? 'text-error' : 'text-secondary'}`}
                     >
-                      {isPayable ? 'مطلوب منك دفعه' : 'مستحق القبض'}
+                      {isPayable ? 'علينا' : 'لنا'}
                     </span>
                     <div className="flex items-baseline gap-1">
                       <span
@@ -473,23 +385,20 @@ export default function Accounts() {
                     </div>
                   </div>
                 </div>
-                <div className="mt-space-sm flex items-center gap-2">
+                <div className="mt-space-sm grid grid-cols-2 gap-space-xs">
                   <button
                     onClick={() => openVoucher(account, isPayable ? 'payment' : 'receipt')}
-                    className={`flex-1 h-9 rounded-lg font-label-sm text-label-sm font-medium flex items-center justify-center gap-1 shadow-sm active:scale-[0.98] transition-transform ${isPayable ? 'bg-primary text-on-primary' : 'bg-secondary text-on-secondary'}`}
+                    disabled={!(account.balance > 0)}
+                    className="min-h-[2.75rem] px-2 rounded-lg text-label-lg flex items-center justify-center gap-1.5 bg-primary text-on-primary active:scale-[0.98] transition-transform disabled:bg-surface-container disabled:text-on-surface-variant"
                   >
                     <span className="material-symbols-outlined text-[16px]">
                       {isPayable ? 'payments' : 'add_card'}
                     </span>
-                    {isPayable
-                      ? account.last_payment
-                        ? 'استكمال السداد'
-                        : 'صرف دفعة'
-                      : 'تحصيل / تسجيل استلام'}
+                    {isPayable ? 'تسجيل دفعة' : 'قبض مبلغ'}
                   </button>
                   <button
                     onClick={() => setStatement(account)}
-                    className="px-3 h-9 rounded-lg bg-surface-container text-on-surface font-label-sm text-label-sm font-medium flex items-center justify-center gap-1 active:scale-[0.98] transition-transform"
+                    className="min-h-[2.75rem] px-2 rounded-lg bg-surface-container text-on-surface text-label-lg flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
                   >
                     <span className="material-symbols-outlined text-[16px]">receipt</span>كشف الحساب
                   </button>
@@ -501,16 +410,11 @@ export default function Accounts() {
       </div>
       <div className="flex flex-col gap-space-sm mt-1">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-space-xs">
-            <span className="w-1.5 h-4 bg-secondary rounded-full" />
-            <h2 className="font-headline-sm text-headline-sm text-on-surface">
-              آخر السندات المالية المقيدة
-            </h2>
-          </div>
+          <h2 className="text-headline-sm font-bold text-on-surface">آخر الدفعات</h2>
           {vouchers.length > 4 && (
             <button
               onClick={() => setAllVouchers((v) => !v)}
-              className="font-label-sm text-label-sm text-primary font-semibold hover:underline"
+              className="h-10 px-space-xs text-label-lg text-primary shrink-0"
             >
               {allVouchers ? 'عرض الأحدث فقط' : `عرض الكل (${vouchers.length})`}
             </button>
@@ -520,35 +424,37 @@ export default function Accounts() {
           {vouchers.length === 0 && (
             <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-md text-center">
               <p className="font-label-md text-label-md text-on-surface-variant">
-                لا توجد سندات مسجلة بعد.
+                لا توجد دفعات مسجلة بعد.
               </p>
             </div>
           )}
           {(allVouchers ? vouchers : vouchers.slice(0, 4)).map((voucher) => (
             <div
-              className="flex items-center justify-between p-3 rounded-xl bg-surface-container-lowest shadow-sm hover:bg-surface-container-low transition-colors"
+              className="flex items-start justify-between gap-space-sm p-3 rounded-xl bg-surface-container-lowest shadow-sm hover:bg-surface-container-low transition-colors"
               key={voucher.id}
             >
               <div className="flex items-center gap-space-sm min-w-0">
                 <div
-                  className={`w-9 h-9 rounded-lg flex items-center justify-center ${voucher.type === 'receipt' ? 'bg-secondary-container/40 text-secondary' : 'bg-error-container/40 text-error'}`}
+                  className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${voucher.type === 'receipt' ? 'bg-secondary-container/40 text-secondary' : 'bg-error-container/40 text-error'}`}
                 >
                   <span className="material-symbols-outlined text-[20px]">
                     {voucher.type === 'receipt' ? 'download_done' : 'outbox'}
                   </span>
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-label-md text-label-md font-semibold text-on-surface">
-                      سند {voucher.type === 'receipt' ? 'قبض' : 'صرف'} #
-                      {voucher.id.slice(0, 4).toUpperCase()}
-                    </span>
-                    <span className="font-label-sm text-label-sm bg-surface-container px-1.5 py-0.5 rounded text-on-surface-variant">
-                      {voucher.method}
-                    </span>
-                  </div>
-                  <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
-                    {voucher.note} • {formatShortDate(voucher.created_at)}
+                  <span className="text-label-lg text-on-surface break-words">
+                    {voucher.type === 'receipt' ? 'قبض من' : 'دفع إلى'}{' '}
+                    {accounts.find((a) => a.id === voucher.account_id)?.name || 'حساب محذوف'}
+                  </span>
+                  <span className="text-body-sm text-on-surface-variant break-words">
+                    {[
+                      formatShortDate(voucher.created_at),
+                      voucher.method,
+                      voucher.note !== accounts.find((a) => a.id === voucher.account_id)?.name &&
+                        voucher.note,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </span>
                 </div>
               </div>
@@ -559,9 +465,6 @@ export default function Accounts() {
                   {voucher.type === 'receipt' ? '+' : '−'}
                   {formatNumber(voucher.amount)} ₪
                 </span>
-                <span className="font-label-sm text-label-sm text-outline">
-                  {voucher.type === 'receipt' ? 'تم الترحيل' : 'معتمد محاسبياً'}
-                </span>
               </div>
             </div>
           ))}
@@ -570,10 +473,10 @@ export default function Accounts() {
       <Modal
         open={!!voucherTarget}
         onClose={() => setVoucherTarget(null)}
-        title={voucherTarget?.type === 'payment' ? 'إنشاء سند صرف' : 'إنشاء سند قبض'}
+        title={voucherTarget?.type === 'payment' ? 'تسجيل دفعة لمورد' : 'قبض مبلغ'}
         subtitle={
           voucherTarget
-            ? `${voucherTarget.account.name} • رصيده ${formatNumber(voucherTarget.account.balance)} ₪`
+            ? `المبلغ ${voucherTarget.type === 'payment' ? 'المطلوب منا' : 'المطلوب لنا'}: ${formatNumber(voucherTarget.account.balance)} ₪`
             : ''
         }
         icon={voucherTarget?.type === 'payment' ? 'upload' : 'download'}
@@ -594,12 +497,31 @@ export default function Accounts() {
               onClick={submitVoucher}
               className="flex-1 h-12 rounded-xl bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all"
             >
-              <span className="material-symbols-outlined text-[18px]">check</span>تسجيل وتقييد السند
+              <span className="material-symbols-outlined text-[18px]">check</span>حفظ
             </button>
           </>
         }
       >
         <form onSubmit={submitVoucher} className="flex flex-col gap-space-sm">
+          <label className="flex flex-col gap-1 text-label-md font-semibold text-on-surface">
+            {voucherTarget?.type === 'payment' ? 'المورد' : 'الحساب'}
+            <select
+              className="w-full h-12 rounded-lg bg-surface-container-lowest text-body-md font-normal"
+              value={voucherTarget?.account.id || ''}
+              onChange={(e) =>
+                openVoucher(
+                  accounts.find((a) => a.id === e.target.value),
+                  voucherTarget.type,
+                )
+              }
+            >
+              {voucherAccounts(voucherTarget?.type).map((a) => (
+                <option value={a.id} key={a.id}>
+                  {a.name} ({formatNumber(a.balance)} ₪)
+                </option>
+              ))}
+            </select>
+          </label>
           <div className="flex flex-col gap-1">
             <label className="font-label-sm text-label-sm font-semibold text-on-surface">
               المبلغ (₪) *
@@ -637,7 +559,7 @@ export default function Accounts() {
           </div>
           <div className="flex flex-col gap-1">
             <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-              البيان / ملاحظة
+              ملاحظة (اختياري)
             </label>
             <input
               className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -661,7 +583,7 @@ export default function Accounts() {
         open={!!statement}
         onClose={() => setStatement(null)}
         title={statement ? `كشف حساب ${statement.name}` : ''}
-        subtitle={statement ? `كود #${statement.code} • ${statement.sublabel}` : ''}
+        subtitle={statement ? describeAccount(statement) : ''}
         icon="receipt_long"
         iconClass="bg-tertiary-container/30 text-tertiary"
         footer={
@@ -676,8 +598,7 @@ export default function Accounts() {
               onClick={exportStatement}
               className="flex-1 h-12 rounded-xl bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all"
             >
-              <span className="material-symbols-outlined text-[18px]">download</span>تصدير كشف
-              الحساب
+              <span className="material-symbols-outlined text-[18px]">download</span>تصدير الكشف
             </button>
           </>
         }
@@ -687,7 +608,7 @@ export default function Accounts() {
             <div className="grid grid-cols-2 gap-space-xs">
               <div className="p-space-sm rounded-xl bg-surface-container-low flex flex-col">
                 <span className="font-label-sm text-label-sm text-on-surface-variant">
-                  الرصيد القائم
+                  {statement.debt_type === 'payable' ? 'علينا' : 'لنا'}
                 </span>
                 <span className="font-label-lg text-label-lg font-bold text-on-surface mt-1">
                   {formatNumber(statement.balance)} ₪
@@ -704,30 +625,31 @@ export default function Accounts() {
             </div>
             <div className="flex flex-col gap-space-xs">
               <span className="font-label-lg text-label-lg font-bold text-on-surface">
-                سجل الحركات
+                الدفعات السابقة
               </span>
               {vouchers.filter((v) => v.account_id === statement.id).length === 0 ? (
                 <p className="font-body-sm text-body-sm text-on-surface-variant bg-surface-container-low rounded-lg p-space-sm">
-                  لا توجد حركات مسجلة على هذا الحساب بعد — الحركات الجديدة ستظهر هنا فور تقييدها.
+                  لا توجد دفعات على هذا الحساب بعد.
                 </p>
               ) : (
                 vouchers
                   .filter((v) => v.account_id === statement.id)
                   .map((v) => (
                     <div
-                      className="flex items-center justify-between p-2.5 rounded-lg bg-surface-container-low"
+                      className="flex items-start justify-between gap-space-sm p-2.5 rounded-lg bg-surface-container-low"
                       key={v.id}
                     >
                       <div className="flex flex-col min-w-0">
                         <span className="font-label-md text-label-md font-bold text-on-surface">
-                          {v.type === 'receipt' ? 'سند قبض' : 'سند صرف'} — {v.method}
+                          {v.type === 'receipt' ? 'قبض' : 'دفعة'} · {formatShortDate(v.created_at)}{' '}
+                          · {v.method}
                         </span>
-                        <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
+                        <span className="text-body-sm text-on-surface-variant break-words">
                           {v.note}
                         </span>
                       </div>
                       <span
-                        className={`font-label-md text-label-md font-bold ${v.type === 'receipt' ? 'text-secondary' : 'text-error'}`}
+                        className={`text-label-lg font-bold shrink-0 ${v.type === 'receipt' ? 'text-secondary' : 'text-error'}`}
                       >
                         {v.type === 'receipt' ? '+' : '−'}
                         {formatNumber(v.amount)} ₪

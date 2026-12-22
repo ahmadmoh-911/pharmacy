@@ -27,7 +27,7 @@ export const NAV_ITEMS = [
   },
   {
     path: '/suppliers',
-    label: 'الموردين',
+    label: 'الموردون',
     icon: 'local_shipping',
     permission: PERMISSIONS.ACCOUNTS,
   },

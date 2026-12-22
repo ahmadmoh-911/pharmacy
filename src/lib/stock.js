@@ -1,6 +1,10 @@
 import { db } from '../db'
-import { isExpired } from './format'
+import { expiryStatus, isExpired } from './format'
 import { lineProfit } from './units'
+
+const nameCollator = new Intl.Collator('ar', { numeric: true })
+const sortByName = (products) =>
+  products.sort((a, b) => nameCollator.compare(a.name || '', b.name || ''))
 
 /**
  * All products with their total stock and nearest expiry date.
@@ -8,7 +12,7 @@ import { lineProfit } from './units'
 export async function getProductsWithStock() {
   const [products, summary] = await Promise.all([db.products.toArray(), db.stockByProduct()])
 
-  return products.map((product) => ({
+  return sortByName(products).map((product) => ({
     ...product,
     stock: summary[product.id]?.stock || 0,
     expired_stock: summary[product.id]?.expired || 0,
@@ -30,11 +34,34 @@ export async function getProductsForSale() {
     totals[batch.product_id] = (totals[batch.product_id] || 0) + Number(batch.quantity || 0)
   }
 
-  return products.map((product) => ({
+  return sortByName(products).map((product) => ({
     ...product,
     stock: sellable[product.id] || 0,
     expired_stock: expired[product.id] || 0,
   }))
+}
+
+/**
+ * Products that are low, expired or expire within 90 days, the soonest to expire first.
+ */
+export async function getStockAlerts() {
+  const products = await getProductsWithStock()
+
+  return products
+    .map((product) => {
+      const expiryInfo = expiryStatus(product.expiry)
+
+      return {
+        ...product,
+        expiryInfo,
+        isLow: product.stock <= (product.low_stock_threshold ?? 2),
+        isExpiring: expiryInfo.tone === 'error' || expiryInfo.tone === 'warning',
+      }
+    })
+    .filter((product) => product.isLow || product.isExpiring)
+    .sort((a, b) =>
+      (a.isExpiring ? a.expiry : '9999').localeCompare(b.isExpiring ? b.expiry : '9999'),
+    )
 }
 
 const CATEGORY_ICONS = {

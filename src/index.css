@@ -9,9 +9,9 @@
   }
 
   body {
-    min-height: max(884px, 100dvh);
-    background-color: var(--background);
-    color: var(--on-background);
+    min-height: 100dvh;
+    background-color: rgb(var(--background));
+    color: rgb(var(--on-background));
     transition: background-color 0.3s ease, color 0.3s ease;
   }
 
@@ -25,6 +25,36 @@
   textarea,
   select {
     font-family: inherit;
+  }
+
+  /* Field borders and focus colour of the forms plugin, in the theme's colours. */
+  input,
+  textarea,
+  select {
+    border-color: rgb(var(--outline-variant));
+  }
+
+  input:focus,
+  textarea:focus,
+  select:focus {
+    border-color: rgb(var(--primary));
+    --tw-ring-color: rgb(var(--primary));
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: rgb(var(--outline));
+  }
+
+  /* The plugin draws the arrow on the right, on top of right-to-left text. */
+  [dir='rtl'] select {
+    background-position: left 0.5rem center;
+    padding-left: 2.25rem;
+    padding-right: 0.75rem;
+  }
+
+  .dark input[type='date'] {
+    color-scheme: dark;
   }
 }
 
@@ -62,6 +92,10 @@
 }
 
 @layer utilities {
+  .safe-top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
   .safe-bottom {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
@@ -76,103 +110,116 @@
   }
 }
 
-/* Theme colours. tailwind.config.js maps every colour class to these variables. */
+/* Room for the fixed header and bottom bar of the phone layout. */
 :root {
-  --primary: #00685f;
-  --on-primary: #ffffff;
-  --primary-container: #008378;
-  --on-primary-container: #f4fffc;
-  --primary-fixed: #89f5e7;
-  --primary-fixed-dim: #6bd8cb;
-  --on-primary-fixed: #00201d;
-  --on-primary-fixed-variant: #005049;
-  --secondary: #006c49;
-  --on-secondary: #ffffff;
-  --secondary-container: #6cf8bb;
-  --on-secondary-container: #00714d;
-  --secondary-fixed: #6ffbbe;
-  --secondary-fixed-dim: #4edea3;
-  --on-secondary-fixed: #002113;
-  --on-secondary-fixed-variant: #005236;
-  --tertiary: #006194;
-  --on-tertiary: #ffffff;
-  --tertiary-container: #007bb9;
-  --on-tertiary-container: #fdfcff;
-  --tertiary-fixed: #cce5ff;
-  --tertiary-fixed-dim: #93ccff;
-  --on-tertiary-fixed: #001d31;
-  --on-tertiary-fixed-variant: #004b73;
-  --error: #ba1a1a;
-  --on-error: #ffffff;
-  --error-container: #ffdad6;
-  --on-error-container: #93000a;
-  --surface: #f8f9ff;
-  --surface-dim: #cbdbf5;
-  --surface-bright: #f8f9ff;
-  --surface-tint: #006a61;
-  --surface-variant: #d3e4fe;
-  --surface-container-lowest: #ffffff;
-  --surface-container-low: #eff4ff;
-  --surface-container: #e5eeff;
-  --surface-container-high: #dce9ff;
-  --surface-container-highest: #d3e4fe;
-  --on-surface: #0b1c30;
-  --on-surface-variant: #3d4947;
-  --on-background: #0b1c30;
-  --background: #f8f9ff;
-  --outline: #6d7a77;
-  --outline-variant: #bcc9c6;
-  --inverse-surface: #213145;
-  --inverse-on-surface: #eaf1ff;
-  --inverse-primary: #6bd8cb;
+  --header-height: calc(4rem + env(safe-area-inset-top, 0px));
+  --bottom-bar-height: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --header-height: 4.5rem;
+    --bottom-bar-height: 0px;
+  }
+}
+
+/* Theme colours as RGB channels. tailwind.config.js maps every colour class to these variables. */
+:root {
+  --primary: 0 104 95;
+  --on-primary: 255 255 255;
+  --primary-container: 0 131 120;
+  --on-primary-container: 244 255 252;
+  --primary-fixed: 137 245 231;
+  --primary-fixed-dim: 107 216 203;
+  --on-primary-fixed: 0 32 29;
+  --on-primary-fixed-variant: 0 80 73;
+  --secondary: 0 108 73;
+  --on-secondary: 255 255 255;
+  --secondary-container: 108 248 187;
+  --on-secondary-container: 0 113 77;
+  --secondary-fixed: 111 251 190;
+  --secondary-fixed-dim: 78 222 163;
+  --on-secondary-fixed: 0 33 19;
+  --on-secondary-fixed-variant: 0 82 54;
+  --tertiary: 0 97 148;
+  --on-tertiary: 255 255 255;
+  --tertiary-container: 0 123 185;
+  --on-tertiary-container: 253 252 255;
+  --tertiary-fixed: 204 229 255;
+  --tertiary-fixed-dim: 147 204 255;
+  --on-tertiary-fixed: 0 29 49;
+  --on-tertiary-fixed-variant: 0 75 115;
+  --error: 186 26 26;
+  --on-error: 255 255 255;
+  --error-container: 255 218 214;
+  --on-error-container: 147 0 10;
+  --surface: 248 249 255;
+  --surface-dim: 203 219 245;
+  --surface-bright: 248 249 255;
+  --surface-tint: 0 106 97;
+  --surface-variant: 211 228 254;
+  --surface-container-lowest: 255 255 255;
+  --surface-container-low: 239 244 255;
+  --surface-container: 229 238 255;
+  --surface-container-high: 220 233 255;
+  --surface-container-highest: 211 228 254;
+  --on-surface: 11 28 48;
+  --on-surface-variant: 61 73 71;
+  --on-background: 11 28 48;
+  --background: 248 249 255;
+  --outline: 109 122 119;
+  --outline-variant: 188 201 198;
+  --inverse-surface: 33 49 69;
+  --inverse-on-surface: 234 241 255;
+  --inverse-primary: 107 216 203;
 }
 
 .dark {
-  --primary: #7de9db;
-  --on-primary: #00372f;
-  --primary-container: #0a5148;
-  --on-primary-container: #9ff9eb;
-  --primary-fixed: #89f5e7;
-  --primary-fixed-dim: #6bd8cb;
-  --on-primary-fixed: #00201d;
-  --on-primary-fixed-variant: #005049;
-  --secondary: #5dd6a0;
-  --on-secondary: #003829;
-  --secondary-container: #006145;
-  --on-secondary-container: #83f9c5;
-  --secondary-fixed: #6ffbbe;
-  --secondary-fixed-dim: #4edea3;
-  --on-secondary-fixed: #002113;
-  --on-secondary-fixed-variant: #005236;
-  --tertiary: #a5c9ff;
-  --on-tertiary: #003352;
-  --tertiary-container: #004b73;
-  --on-tertiary-container: #cce5ff;
-  --tertiary-fixed: #cce5ff;
-  --tertiary-fixed-dim: #93ccff;
-  --on-tertiary-fixed: #001d31;
-  --on-tertiary-fixed-variant: #004b73;
-  --error: #ffb4ab;
-  --on-error: #690005;
-  --error-container: #93000a;
-  --on-error-container: #ffdad6;
-  --surface: #101318;
-  --surface-dim: #101318;
-  --surface-bright: #36393e;
-  --surface-tint: #7de9db;
-  --surface-variant: #233129;
-  --surface-container-lowest: #0c0f13;
-  --surface-container-low: #1a1d22;
-  --surface-container: #1e2126;
-  --surface-container-high: #292b30;
-  --surface-container-highest: #34363b;
-  --on-surface: #e2e2e9;
-  --on-surface-variant: #c5c5cd;
-  --on-background: #e2e2e9;
-  --background: #101318;
-  --outline: #8f9098;
-  --outline-variant: #34363b;
-  --inverse-surface: #e2e2e9;
-  --inverse-on-surface: #2b2e33;
-  --inverse-primary: #00685f;
+  --primary: 125 233 219;
+  --on-primary: 0 55 47;
+  --primary-container: 10 81 72;
+  --on-primary-container: 159 249 235;
+  --primary-fixed: 137 245 231;
+  --primary-fixed-dim: 107 216 203;
+  --on-primary-fixed: 0 32 29;
+  --on-primary-fixed-variant: 0 80 73;
+  --secondary: 93 214 160;
+  --on-secondary: 0 56 41;
+  --secondary-container: 0 97 69;
+  --on-secondary-container: 131 249 197;
+  --secondary-fixed: 111 251 190;
+  --secondary-fixed-dim: 78 222 163;
+  --on-secondary-fixed: 0 33 19;
+  --on-secondary-fixed-variant: 0 82 54;
+  --tertiary: 165 201 255;
+  --on-tertiary: 0 51 82;
+  --tertiary-container: 0 75 115;
+  --on-tertiary-container: 204 229 255;
+  --tertiary-fixed: 204 229 255;
+  --tertiary-fixed-dim: 147 204 255;
+  --on-tertiary-fixed: 0 29 49;
+  --on-tertiary-fixed-variant: 0 75 115;
+  --error: 255 180 171;
+  --on-error: 105 0 5;
+  --error-container: 147 0 10;
+  --on-error-container: 255 218 214;
+  --surface: 16 19 24;
+  --surface-dim: 16 19 24;
+  --surface-bright: 54 57 62;
+  --surface-tint: 125 233 219;
+  --surface-variant: 35 49 41;
+  --surface-container-lowest: 12 15 19;
+  --surface-container-low: 26 29 34;
+  --surface-container: 30 33 38;
+  --surface-container-high: 41 43 48;
+  --surface-container-highest: 52 54 59;
+  --on-surface: 226 226 233;
+  --on-surface-variant: 197 197 205;
+  --on-background: 226 226 233;
+  --background: 16 19 24;
+  --outline: 143 144 152;
+  --outline-variant: 52 54 59;
+  --inverse-surface: 226 226 233;
+  --inverse-on-surface: 43 46 51;
+  --inverse-primary: 0 104 95;
 }

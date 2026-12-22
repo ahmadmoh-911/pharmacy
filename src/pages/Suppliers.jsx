@@ -140,13 +140,10 @@ export default function Suppliers() {
       if (voucher.credit_added > 0) {
         showToast(
           'تم تسجيل الدفعة',
-          `قُيّد سند صرف بقيمة ${formatNumber(amount)} ₪، وتم حفظ ${formatNumber(voucher.credit_added)} ₪ كرصيد دائن لدى ${payTarget.name} يُخصم من الطلب القادم.`,
+          `دفعت ${formatNumber(amount)} ₪، منها ${formatNumber(voucher.credit_added)} ₪ زيادة تبقى لك عند ${payTarget.name} وتُخصم من الفاتورة القادمة.`,
         )
       } else {
-        showToast(
-          'تم تسجيل الدفعة',
-          `قُيّد سند صرف بقيمة ${formatNumber(amount)} ₪ للمورد ${payTarget.name}.`,
-        )
+        showToast('تم تسجيل الدفعة', `دفعت ${formatNumber(amount)} ₪ إلى ${payTarget.name}.`)
       }
 
       setPayTarget(null)
@@ -215,7 +212,7 @@ export default function Suppliers() {
 
       showToast(
         'تمت إضافة المورد',
-        `أُضيف المورد ${name} بحساب دائن ${formatNumber(Number(newSupplier.balance || 0))} ₪.`,
+        `${name}، المطلوب دفعه له: ${formatNumber(Number(newSupplier.balance || 0))} ₪.`,
       )
 
       setAddOpen(false)
@@ -347,10 +344,10 @@ export default function Suppliers() {
 
       const message =
         settlement === 'defer'
-          ? `رُحّلت الفاتورة (${formatNumber(afterCredit)} ₪) فأُضيفت كمبلغ مستحق لاحقاً على حساب ${invoiceSupplier.name}.`
+          ? `أُضيف ${formatNumber(afterCredit)} ₪ إلى المطلوب منك لـ${invoiceSupplier.name}.`
           : settlement === 'full'
-            ? `سُجّلت فاتورة بقيمة ${formatNumber(afterCredit)} ₪ وسُدّدت كاملة (قُيّد سند صرف).`
-            : `سُدّد جزء (${formatNumber(paidNow)} ₪) وبقي ${formatNumber(remaining)} ₪ مستحقاً على ${invoiceSupplier.name}.`
+            ? `الفاتورة ${formatNumber(afterCredit)} ₪ مدفوعة بالكامل.`
+            : `دفعت ${formatNumber(paidNow)} ₪ وبقي عليك ${formatNumber(remaining)} ₪ لـ${invoiceSupplier.name}.`
 
       showToast('تم تسجيل فاتورة الشراء', message)
       setInvoiceSupplier(null)
@@ -435,11 +432,7 @@ export default function Suppliers() {
     const amount = Number(voucherForm.amount)
 
     if (!Number.isFinite(amount) || amount < 0) {
-      showToast(
-        'مبلغ غير صالح',
-        'أدخل مبلغاً صحيحاً، أو صفّره لتحويل الدفعة إلى مبلغ مستحق.',
-        'error',
-      )
+      showToast('مبلغ غير صالح', 'أدخل مبلغاً صحيحاً، أو اكتب 0 لإلغاء الدفعة.', 'error')
       return
     }
 
@@ -450,7 +443,7 @@ export default function Suppliers() {
         note: voucherForm.note,
       })
 
-      showToast('تم تعديل السند', 'أُعيد احتساب رصيد الحساب والمستحق تلقائياً.')
+      showToast('تم تعديل الدفعة', 'تغيّر المبلغ المطلوب منك تلقائياً.')
       _26(null)
     } catch (err) {
       showToast('تعذر التعديل', err.message, 'error')
@@ -461,7 +454,7 @@ export default function Suppliers() {
     if (editVoucher) {
       try {
         await db.deleteVoucher(editVoucher.id)
-        showToast('حُذف سند الصرف', 'عُدّ المبلغ كاملاً ضمن المستحق على الحساب.')
+        showToast('حُذفت الدفعة', 'عاد المبلغ إلى المطلوب منك.')
         _26(null)
       } catch (err) {
         showToast('تعذر الحذف', err.message, 'error')
@@ -492,48 +485,25 @@ export default function Suppliers() {
 
   return (
     <div className="flex flex-col gap-space-md p-space-md pb-44">
-      <section className="flex items-center justify-between">
-        <div className="flex flex-col">
-          <span className="text-primary font-label-sm text-label-sm flex items-center gap-1">
-            <span className="material-symbols-outlined text-[16px]">local_shipping</span>إدارة الذمم
-          </span>
-          <h1 className="font-headline-lg-mobile text-headline-lg-mobile text-on-surface font-bold">
-            شؤون الموردين
-          </h1>
-        </div>
+      <section className="flex items-center justify-between gap-space-sm">
+        <h1 className="hidden lg:block text-headline-md text-on-surface">الموردون</h1>
         <button
           onClick={() => setAddOpen(true)}
-          className="h-10 px-space-md rounded-xl bg-primary text-on-primary font-label-md text-label-md font-semibold flex items-center gap-1.5 shadow-sm active:scale-95 transition-transform"
+          className="flex-1 lg:flex-none h-12 px-space-md rounded-xl bg-primary text-on-primary text-label-lg flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-transform"
         >
-          <span className="material-symbols-outlined text-[18px]">person_add</span>مورد جديد
+          <span className="material-symbols-outlined text-[22px]">add</span>إضافة مورد
         </button>
       </section>
-      <section className="grid grid-cols-2 gap-space-sm">
-        <div className="bg-primary text-on-primary rounded-xl p-space-md shadow-md relative overflow-hidden">
-          <div className="absolute -left-6 -bottom-6 w-24 h-24 bg-white/10 rounded-full blur-xl pointer-events-none" />
-          <span className="font-label-sm text-label-sm text-on-primary opacity-90 block">
-            إجمالي المطلوب دفعه للموردين
-          </span>
-          <div className="flex items-baseline gap-1 mt-1 relative z-10">
-            <span className="font-headline-lg-mobile text-headline-lg-mobile font-bold">
-              {formatNumber(totalDue)}
-            </span>
-            <span className="font-label-sm text-label-sm text-on-primary">₪</span>
-          </div>
-        </div>
-        <div className="bg-error-container/30 rounded-xl p-space-md shadow-sm flex flex-col justify-between">
-          <span className="font-label-sm text-label-sm text-error font-medium">
-            موردون لهم مستحقات عليك
-          </span>
-          <div className="flex items-baseline gap-1.5">
-            <span className="font-headline-lg-mobile text-headline-lg-mobile font-bold text-error">
-              {dueCount}
-            </span>
-            <span className="font-label-sm text-label-sm text-on-surface-variant">
-              من أصل {suppliers.length} مورد
-            </span>
-          </div>
-        </div>
+      <section className="bg-surface-container-lowest rounded-2xl shadow-sm p-space-md">
+        <p className="text-body-md text-on-surface-variant">المطلوب دفعه للموردين</p>
+        <p
+          className={`text-[30px] leading-[44px] font-bold ${totalDue > 0 ? 'text-error' : 'text-secondary'}`}
+        >
+          {formatNumber(totalDue)} ₪
+        </p>
+        <p className="text-body-sm text-on-surface-variant">
+          موردون لهم مبالغ: {dueCount} من {suppliers.length}
+        </p>
       </section>
       <div className="flex flex-col gap-space-xs">
         <div className="flex items-center p-1 bg-surface-container rounded-xl gap-1">
@@ -544,12 +514,12 @@ export default function Suppliers() {
             },
             {
               key: 'due',
-              label: 'مستحق الدفع',
+              label: 'لهم مبالغ',
             },
           ].map((tab) => (
             <button
               onClick={() => setFilter(tab.key)}
-              className={`flex-1 py-1.5 px-2 text-center rounded-lg font-label-sm text-label-sm font-semibold transition-all ${filter === tab.key ? 'bg-surface-container-lowest text-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}
+              className={`flex-1 min-h-[2.5rem] px-2 text-center rounded-lg text-label-lg transition-all ${filter === tab.key ? 'bg-surface-container-lowest text-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}`}
               key={tab.key}
             >
               {tab.label}
@@ -561,24 +531,26 @@ export default function Suppliers() {
             <span className="material-symbols-outlined text-[20px]">search</span>
           </span>
           <input
-            className="w-full h-11 bg-surface-container-lowest text-on-surface pr-10 pl-4 rounded-xl text-body-sm font-body-sm shadow-sm outline-none placeholder:text-outline focus:bg-surface-container-low transition-colors"
-            placeholder="ابحث بالاسم، الكود أو الجهة..."
+            className="w-full h-12 pr-11 pl-4 rounded-xl bg-surface-container-lowest text-body-lg text-on-surface"
+            placeholder="ابحث باسم المورد"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
       </div>
-      <div className="flex flex-col gap-space-sm">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-space-sm">
         {filtered.length === 0 && (
           <div className="bg-surface-container-lowest rounded-xl shadow-sm p-space-md text-center flex flex-col items-center py-8">
             <div className="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center text-outline mb-2">
               <span className="material-symbols-outlined text-3xl">local_shipping</span>
             </div>
             <p className="font-label-lg text-label-lg font-bold text-on-surface">
-              لا يوجد موردون هنا
+              {suppliers.length === 0 ? 'لا يوجد موردون بعد' : 'لا يوجد مورد مطابق'}
             </p>
             <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">
-              أضف مورداً جديداً أو غيّر الفلتر.
+              {suppliers.length === 0
+                ? 'اضغط «إضافة مورد» لتسجيل أول شركة أو مستودع.'
+                : 'جرّب اسماً آخر أو اختر «الكل».'}
             </p>
           </div>
         )}
@@ -591,39 +563,33 @@ export default function Suppliers() {
               className="flex flex-col p-space-md rounded-xl bg-surface-container-lowest shadow-sm transition-all hover:shadow-md"
               key={supplier.id}
             >
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-space-sm">
-                  <div className="w-10 h-10 rounded-xl bg-tertiary-container/30 flex items-center justify-center text-tertiary">
+              <div className="flex items-start justify-between gap-space-sm">
+                <div className="flex items-start gap-space-sm min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
                     <span className="material-symbols-outlined text-[22px]">local_shipping</span>
                   </div>
-                  <div className="flex flex-col">
-                    <span className="font-label-lg text-label-lg text-on-surface font-semibold">
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-body-lg font-semibold text-on-surface break-words">
                       {supplier.name}
                     </span>
                     <span className="font-body-sm text-body-sm text-on-surface-variant">
-                      {supplier.sublabel || 'مورد'} {supplier.code ? `• كود #${supplier.code}` : ''}
+                      {[supplier.sublabel || 'مورد', supplier.code && `كود ${supplier.code}`]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </span>
                   </div>
                 </div>
-                <span
-                  className={`font-label-sm text-label-sm font-semibold px-2.5 py-1 rounded-full flex items-center gap-1 shrink-0 ${hasDue ? 'bg-error-container text-on-error-container' : hasCredit ? 'bg-primary-container text-on-primary-container' : 'bg-secondary-container text-on-secondary-container'}`}
-                >
-                  <span className="material-symbols-outlined text-[14px]">
-                    {hasDue ? 'error' : hasCredit ? 'savings' : 'check_circle'}
-                  </span>
-                  {hasDue ? 'متبقي مستحق' : hasCredit ? 'رصيد دائن' : 'حساب مسدد'}
-                </span>
               </div>
-              <div className="mt-space-md pt-space-xs flex items-center justify-between bg-surface-container-low/50 p-2.5 rounded-lg">
+              <div className="mt-space-sm flex items-end justify-between gap-space-sm bg-surface-container-low p-space-sm rounded-lg">
                 <div className="flex flex-col">
                   <span className="font-label-sm text-label-sm text-on-surface-variant">
                     {supplier.last_payment
-                      ? 'آخر دفعة مسددة'
+                      ? 'آخر دفعة'
                       : supplier.due_date
                         ? 'تاريخ الاستحقاق'
                         : supplier.detail
                           ? 'التفاصيل'
-                          : 'الموقف'}
+                          : 'آخر دفعة'}
                   </span>
                   <span className="font-label-md text-label-md text-on-surface font-medium">
                     {supplier.last_payment
@@ -636,9 +602,7 @@ export default function Suppliers() {
                 <div className="flex flex-col items-end">
                   {hasDue ? (
                     <>
-                      <span className="font-label-sm text-label-sm text-error">
-                        رصيد مستحق الدفع
-                      </span>
+                      <span className="font-label-sm text-label-sm text-error">المطلوب دفعه</span>
                       <div className="flex items-baseline gap-1">
                         <span className="font-headline-sm text-headline-sm font-bold text-error">
                           {formatNumber(supplier.balance)}
@@ -650,9 +614,7 @@ export default function Suppliers() {
                     </>
                   ) : hasCredit ? (
                     <>
-                      <span className="font-label-sm text-label-sm text-primary">
-                        رصيد دائن لنا
-                      </span>
+                      <span className="font-label-sm text-label-sm text-primary">لنا عنده</span>
                       <div className="flex items-baseline gap-1">
                         <span className="font-headline-sm text-headline-sm font-bold text-primary">
                           {formatNumber(supplier.credit)}
@@ -665,7 +627,7 @@ export default function Suppliers() {
                   ) : (
                     <>
                       <span className="font-label-sm text-label-sm text-secondary">
-                        رصيد مستحق الدفع
+                        المطلوب دفعه
                       </span>
                       <div className="flex items-baseline gap-1">
                         <span className="font-headline-sm text-headline-sm font-bold text-secondary">
@@ -679,32 +641,31 @@ export default function Suppliers() {
                   )}
                 </div>
               </div>
-              <div className="mt-space-sm grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => openEdit(supplier)}
-                  className="h-9 rounded-lg bg-surface-container text-on-surface font-label-sm text-label-sm font-medium flex items-center justify-center gap-1 active:scale-[0.98] transition-transform"
-                >
-                  <span className="material-symbols-outlined text-[16px]">edit</span>تعديل البيانات
-                </button>
-                <button
-                  onClick={() => openPayment(supplier)}
-                  className="h-9 rounded-lg font-label-sm text-label-sm font-medium flex items-center justify-center gap-1 bg-primary text-on-primary shadow-sm active:scale-[0.98] transition-transform"
-                >
-                  <span className="material-symbols-outlined text-[16px]">payments</span>تسجيل دفعة
-                </button>
-                <button
-                  onClick={() => openInvoice(supplier)}
-                  className="h-9 rounded-lg font-label-sm text-label-sm font-medium flex items-center justify-center gap-1 bg-secondary text-on-secondary shadow-sm active:scale-[0.98] transition-transform"
-                >
-                  <span className="material-symbols-outlined text-[16px]">receipt_long</span>تسجيل
-                  فاتورة
-                </button>
-                <button
-                  onClick={() => setStatement(supplier)}
-                  className="h-9 rounded-lg bg-surface-container text-on-surface font-label-sm text-label-sm font-medium flex items-center justify-center gap-1 active:scale-[0.98] transition-transform"
-                >
-                  <span className="material-symbols-outlined text-[16px]">receipt</span>كشف الحساب
-                </button>
+              <div className="mt-space-sm grid grid-cols-2 gap-space-xs">
+                {[
+                  {
+                    label: 'تسجيل دفعة',
+                    icon: 'payments',
+                    onClick: () => openPayment(supplier),
+                    main: true,
+                  },
+                  {
+                    label: 'فاتورة شراء',
+                    icon: 'receipt_long',
+                    onClick: () => openInvoice(supplier),
+                  },
+                  { label: 'كشف الحساب', icon: 'receipt', onClick: () => setStatement(supplier) },
+                  { label: 'تعديل', icon: 'edit', onClick: () => openEdit(supplier) },
+                ].map((action) => (
+                  <button
+                    onClick={action.onClick}
+                    className={`min-h-[2.75rem] px-2 rounded-lg text-label-lg flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform ${action.main ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface'}`}
+                    key={action.label}
+                  >
+                    <span className="material-symbols-outlined text-[18px]">{action.icon}</span>
+                    {action.label}
+                  </button>
+                ))}
               </div>
             </div>
           )
@@ -714,7 +675,6 @@ export default function Suppliers() {
         open={addOpen}
         onClose={() => setAddOpen(false)}
         title="إضافة مورد جديد"
-        subtitle="يُفتح حساب دائن لحساب المورد في الذمم المالية"
         icon="local_shipping"
         iconClass="bg-tertiary-container/30 text-tertiary"
         footer={
@@ -742,9 +702,7 @@ export default function Suppliers() {
           className="flex flex-col gap-space-sm"
         >
           <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-              اسم المورد / الجهة *
-            </label>
+            <label className="text-label-md font-semibold text-on-surface">اسم المورد *</label>
             <input
               className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
               placeholder="مثال: شركة الرعاية الدوائية"
@@ -757,10 +715,10 @@ export default function Suppliers() {
               }
             />
           </div>
-          <div className="grid grid-cols-2 gap-space-sm">
+          <div className="grid grid-cols-2 gap-space-sm items-end">
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                كود المورد
+              <label className="text-label-md font-semibold text-on-surface">
+                كود أو هاتف (اختياري)
               </label>
               <input
                 dir="ltr"
@@ -776,8 +734,8 @@ export default function Suppliers() {
               />
             </div>
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                المستحق الحالي (₪)
+              <label className="text-label-md font-semibold text-on-surface">
+                المطلوب منك له الآن (₪)
               </label>
               <input
                 type="number"
@@ -796,8 +754,8 @@ export default function Suppliers() {
             </div>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-              الجهة / المنطقة (اختياري)
+            <label className="text-label-md font-semibold text-on-surface">
+              المنطقة أو الوصف (اختياري)
             </label>
             <input
               className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -813,9 +771,8 @@ export default function Suppliers() {
           </div>
           {Number(newSupplier.balance) > 0 && (
             <div className="bg-error-container/30 rounded-lg p-2.5 text-error font-label-sm text-label-sm flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-[16px]">info</span>سيكتب مبلغ{' '}
-              {formatNumber(newSupplier.balance)} ₪ كرصيد مستحق على حساب{' '}
-              {newSupplier.name || 'المورد'}.
+              <span className="material-symbols-outlined text-[16px]">info</span>سيُسجَّل أن عليك{' '}
+              {formatNumber(newSupplier.balance)} ₪ لهذا المورد.
             </div>
           )}
         </form>
@@ -824,7 +781,7 @@ export default function Suppliers() {
         open={editTarget !== null}
         onClose={() => setEditTarget(null)}
         title="تعديل بيانات المورد"
-        subtitle="تحديث بيانات الحساب (لا يغيّر الرصيد المالي)"
+        subtitle="لا يتغير المبلغ المطلوب"
         icon="edit"
         iconClass="bg-primary-container/30 text-primary"
         footer={
@@ -852,9 +809,7 @@ export default function Suppliers() {
           className="flex flex-col gap-space-sm"
         >
           <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-              اسم المورد / الجهة *
-            </label>
+            <label className="text-label-md font-semibold text-on-surface">اسم المورد *</label>
             <input
               className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
               placeholder="مثال: شركة الرعاية الدوائية"
@@ -867,10 +822,10 @@ export default function Suppliers() {
               }
             />
           </div>
-          <div className="grid grid-cols-2 gap-space-sm">
+          <div className="grid grid-cols-2 gap-space-sm items-end">
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                كود المورد
+              <label className="text-label-md font-semibold text-on-surface">
+                كود أو هاتف (اختياري)
               </label>
               <input
                 dir="ltr"
@@ -886,8 +841,8 @@ export default function Suppliers() {
               />
             </div>
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                الجهة / المنطقة
+              <label className="text-label-md font-semibold text-on-surface">
+                المنطقة أو الوصف
               </label>
               <input
                 className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -902,11 +857,9 @@ export default function Suppliers() {
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-space-sm">
+          <div className="grid grid-cols-2 gap-space-sm items-end">
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                تاريخ الاستحقاق
-              </label>
+              <label className="text-label-md font-semibold text-on-surface">تاريخ الاستحقاق</label>
               <input
                 type="date"
                 dir="ltr"
@@ -921,9 +874,7 @@ export default function Suppliers() {
               />
             </div>
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                تفاصيل
-              </label>
+              <label className="text-label-md font-semibold text-on-surface">تفاصيل</label>
               <input
                 className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
                 placeholder="ملاحظة قصيرة"
@@ -942,10 +893,10 @@ export default function Suppliers() {
       <Modal
         open={!!payTarget}
         onClose={() => setPayTarget(null)}
-        title="تسجيل دفعة لمورد"
+        title="تسجيل دفعة"
         subtitle={
           payTarget
-            ? `${payTarget.name} • المستحق ${formatNumber(payTarget.balance)} ₪${Number(payTarget.credit || 0) > 0 ? ` • رصيد دائن ${formatNumber(payTarget.credit)} ₪` : ''}`
+            ? `${payTarget.name} · المطلوب ${formatNumber(payTarget.balance)} ₪${Number(payTarget.credit || 0) > 0 ? ` · لنا عنده ${formatNumber(payTarget.credit)} ₪` : ''}`
             : ''
         }
         icon="payments"
@@ -962,16 +913,14 @@ export default function Suppliers() {
               onClick={submitPayment}
               className="flex-1 h-12 rounded-xl bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all"
             >
-              <span className="material-symbols-outlined text-[18px]">check</span>تسجيل وقيد الدفعة
+              <span className="material-symbols-outlined text-[18px]">check</span>حفظ الدفعة
             </button>
           </>
         }
       >
         <div className="flex flex-col gap-space-sm">
           <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-              مبلغ الدفعة (₪) *
-            </label>
+            <label className="text-label-md font-semibold text-on-surface">مبلغ الدفعة (₪) *</label>
             <input
               type="number"
               min="0"
@@ -989,7 +938,7 @@ export default function Suppliers() {
           {Number(payForm.amount) > Number(payTarget?.balance || 0) && (
             <span className="font-body-sm text-body-sm text-secondary">
               الفائض ({formatNumber(Number(payForm.amount) - Number(payTarget?.balance || 0))} ₪)
-              سيُحفظ كرصيد دائن لدى المورد ويُخصم من طلب التوريد القادم.
+              سيبقى لك عند المورد ويُخصم من فاتورة الشراء القادمة.
             </span>
           )}
           <button
@@ -1000,15 +949,13 @@ export default function Suppliers() {
                 amount: payTarget?.balance ?? '',
               })
             }
-            className="h-10 rounded-lg bg-secondary/10 text-secondary font-label-sm text-label-sm font-bold flex items-center justify-center gap-1 active:scale-[0.98] transition-transform"
+            className="h-11 rounded-lg bg-primary/10 text-primary text-label-lg flex items-center justify-center gap-1 active:scale-[0.98] transition-transform"
           >
-            <span className="material-symbols-outlined text-[16px]">done_all</span>تسديد كامل الرصيد
-            ({formatNumber(payTarget?.balance || 0)} ₪)
+            <span className="material-symbols-outlined text-[16px]">done_all</span>دفع كامل المبلغ (
+            {formatNumber(payTarget?.balance || 0)} ₪)
           </button>
           <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-              البيان (اختياري)
-            </label>
+            <label className="text-label-md font-semibold text-on-surface">ملاحظة (اختياري)</label>
             <input
               className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
               placeholder="مثال: سداد فاتورة شحنة رقم 12"
@@ -1029,7 +976,7 @@ export default function Suppliers() {
         title="فاتورة شراء جديدة"
         subtitle={
           invoiceSupplier
-            ? `المورد: ${invoiceSupplier.name}${Number(invoiceSupplier.credit || 0) > 0 ? ` • لديه رصيد دائن ${formatNumber(invoiceSupplier.credit)} ₪ يُخصم تلقائياً` : ''}`
+            ? `المورد: ${invoiceSupplier.name}${Number(invoiceSupplier.credit || 0) > 0 ? ` · لنا عنده ${formatNumber(invoiceSupplier.credit)} ₪ تُخصم تلقائياً` : ''}`
             : ''
         }
         icon="receipt_long"
@@ -1058,18 +1005,16 @@ export default function Suppliers() {
               info
             </span>
             <p className="font-body-sm text-body-sm text-on-surface-variant leading-relaxed">
-              فاتورة مالية بحتة — اكتب الأصناف يدوياً وهي{' '}
-              <b className="text-secondary">لا تُدخل ولا تُنقص أي شيء من المخزون</b>.
+              هذه الفاتورة لحساب المورد فقط و<b>لا تزيد المخزون</b>. لإضافة الكمية افتح الصنف في
+              المخزون ثم «الكميات».
             </p>
           </div>
           <div className="bg-surface-container-low rounded-xl p-2.5 flex flex-col gap-2">
-            <label className="font-label-sm text-label-sm font-bold text-on-surface">
-              إضافة صنف إلى الفاتورة
-            </label>
+            <label className="font-label-sm text-label-sm font-bold text-on-surface">الصنف</label>
             <div className="flex flex-col gap-2">
               <input
                 className="w-full h-11 bg-surface-container-lowest text-on-surface px-3 rounded-lg text-body-md font-body-md shadow-sm outline-none placeholder:text-outline"
-                placeholder="اسم الصنف (اكتبه يدوياً)..."
+                placeholder="اكتب اسم الصنف"
                 value={lineForm.name}
                 onChange={(e) =>
                   setLineForm({
@@ -1100,7 +1045,7 @@ export default function Suppliers() {
               <div className="grid grid-cols-2 gap-2">
                 <div className="flex flex-col gap-0.5">
                   <label className="font-label-sm text-label-sm text-on-surface-variant">
-                    عدد القطع
+                    العدد
                   </label>
                   <input
                     type="number"
@@ -1118,7 +1063,7 @@ export default function Suppliers() {
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <label className="font-label-sm text-label-sm text-on-surface-variant">
-                    سعر الشراء للقطعة (₪)
+                    سعر شراء الواحدة (₪)
                   </label>
                   <input
                     type="number"
@@ -1138,15 +1083,15 @@ export default function Suppliers() {
               </div>
               <button
                 onClick={addLine}
-                className="h-10 rounded-lg bg-secondary text-on-secondary font-label-sm text-label-sm font-semibold flex items-center justify-center gap-1 shadow-sm active:scale-[0.98] transition-transform"
+                className="h-11 rounded-lg bg-primary/10 text-primary text-label-lg flex items-center justify-center gap-1 shadow-sm active:scale-[0.98] transition-transform"
               >
-                <span className="material-symbols-outlined text-[16px]">add</span>إضافة الصنف للسطر
+                <span className="material-symbols-outlined text-[16px]">add</span>إضافة إلى الفاتورة
               </button>
             </div>
           </div>
           {lines.length === 0 && (
             <div className="bg-surface-container-low rounded-xl p-3 text-center text-on-surface-variant font-body-sm text-body-sm">
-              الفاتورة فارغة — أضِف أصنافاً من الأعلى.
+              لم تضف أي صنف بعد.
             </div>
           )}
           <div className="flex flex-col gap-2">
@@ -1162,12 +1107,12 @@ export default function Suppliers() {
                   <button
                     onClick={() => removeLine(line.key)}
                     aria-label="حذف من الفاتورة"
-                    className="w-7 h-7 rounded-lg bg-error-container/40 text-error flex items-center justify-center active:scale-95 transition-transform shrink-0"
+                    className="w-10 h-10 rounded-lg bg-error-container/40 text-error flex items-center justify-center active:scale-95 transition-transform shrink-0"
                   >
                     <span className="material-symbols-outlined text-[15px]">delete</span>
                   </button>
                 </div>
-                <div className="grid grid-cols-3 gap-2 items-center">
+                <div className="grid grid-cols-2 gap-2 items-end">
                   <div className="flex items-center bg-surface-container-lowest rounded-lg px-1 py-0.5 shadow-sm justify-between">
                     <button
                       onClick={() =>
@@ -1175,7 +1120,7 @@ export default function Suppliers() {
                           quantity: Math.max(1, Number(line.quantity) - 1),
                         })
                       }
-                      className="w-7 h-7 rounded bg-surface-container text-on-surface flex items-center justify-center active:scale-95 text-sm"
+                      className="w-10 h-10 rounded-lg bg-surface-container text-on-surface flex items-center justify-center active:scale-95 text-lg"
                     >
                       -
                     </button>
@@ -1188,7 +1133,7 @@ export default function Suppliers() {
                           quantity: Number(line.quantity) + 1,
                         })
                       }
-                      className="w-7 h-7 rounded bg-primary text-on-primary flex items-center justify-center active:scale-95 text-sm"
+                      className="w-10 h-10 rounded-lg bg-primary text-on-primary flex items-center justify-center active:scale-95 text-lg"
                     >
                       +
                     </button>
@@ -1201,7 +1146,7 @@ export default function Suppliers() {
                       type="number"
                       min="0"
                       step="0.01"
-                      className="w-full h-9 px-2 rounded-lg bg-surface-container-lowest text-on-surface font-label-md font-semibold focus:outline-none focus:ring-2 focus:ring-primary/20"
+                      className="w-full h-11 px-2 rounded-lg bg-surface-container-lowest text-on-surface font-label-md font-semibold focus:outline-none focus:ring-2 focus:ring-primary/20"
                       value={line.unit_cost}
                       onChange={(e) =>
                         patchLine(line.key, {
@@ -1210,10 +1155,8 @@ export default function Suppliers() {
                       }
                     />
                   </div>
-                  <div className="flex flex-col gap-0.5 justify-center">
-                    <span className="font-label-sm text-label-sm text-on-surface-variant">
-                      إجمالي السطر
-                    </span>
+                  <div className="col-span-2 flex items-center justify-between">
+                    <span className="text-label-md text-on-surface-variant">المجموع</span>
                     <span className="font-label-md text-label-md font-bold text-secondary">
                       {formatNumber(Number(line.quantity || 0) * Number(line.unit_cost || 0))} ₪
                     </span>
@@ -1224,24 +1167,24 @@ export default function Suppliers() {
           </div>
           <div className="flex flex-col gap-space-xs">
             <label className="font-label-sm text-label-sm font-bold text-on-surface">
-              طريقة تسوية الفاتورة
+              كيف ستدفع؟
             </label>
             <div className="grid grid-cols-1 gap-2">
               {[
                 {
                   key: 'full',
-                  label: 'تسديد كامل القيمة الآن',
-                  desc: 'يُسدَّد المبلغ بالكامل ويُقيّد سند صرف.',
+                  label: 'دفعت كل المبلغ',
+                  desc: 'تُسجَّل دفعة بكامل المبلغ.',
                 },
                 {
                   key: 'partial',
-                  label: 'دفعة جزئية فقط',
-                  desc: 'الجزء المتبقي يبقى من المبلغ المستحق.',
+                  label: 'دفعت جزءاً',
+                  desc: 'الباقي يُضاف إلى المطلوب منك.',
                 },
                 {
                   key: 'defer',
-                  label: 'ترحيل الفاتورة على المبلغ المستحق',
-                  desc: 'تُضاف القيمة كاملة على حساب المورد وتُسوّى لاحقاً.',
+                  label: 'على الحساب (دين)',
+                  desc: 'يُضاف كل المبلغ إلى المطلوب منك.',
                 },
               ].map((option) => (
                 <button
@@ -1267,8 +1210,8 @@ export default function Suppliers() {
             </div>
             {settlement === 'partial' && (
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  المبلغ الذي سيُسدد الآن (₪)
+                <label className="text-label-md font-semibold text-on-surface">
+                  المبلغ الذي دفعته (₪)
                 </label>
                 <input
                   type="number"
@@ -1281,8 +1224,8 @@ export default function Suppliers() {
               </div>
             )}
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                البيان (اختياري)
+              <label className="text-label-md font-semibold text-on-surface">
+                ملاحظة (اختياري)
               </label>
               <input
                 className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -1293,27 +1236,27 @@ export default function Suppliers() {
           </div>
           <div className="bg-surface-container-high/60 rounded-xl p-space-sm flex flex-col gap-1">
             <div className="flex items-center justify-between font-label-sm text-label-sm text-on-surface-variant">
-              <span>قيمة الفاتورة الإجمالية</span>
+              <span>مجموع الفاتورة</span>
               <span>{formatNumber(invoiceTotal)} ₪</span>
             </div>
             {creditUsed > 0 && (
               <div className="flex items-center justify-between font-label-sm text-label-sm text-primary">
-                <span>رصيد دائن مستخدم (يُخصم من الفاتورة)</span>
+                <span>خصم مما لنا عنده</span>
                 <span className="font-bold">− {formatNumber(creditUsed)} ₪</span>
               </div>
             )}
             {creditUsed > 0 && (
               <div className="flex items-center justify-between font-label-sm text-label-sm text-on-surface-variant">
-                <span>المتبقي بعد الرصيد</span>
+                <span>الباقي بعد الخصم</span>
                 <span>{formatNumber(afterCredit)} ₪</span>
               </div>
             )}
             <div className="flex items-center justify-between font-label-sm text-label-sm text-on-surface-variant">
-              <span>سيُسدَّد الآن</span>
+              <span>المدفوع الآن</span>
               <span className="text-secondary font-bold">{formatNumber(paidNow)} ₪</span>
             </div>
             <div className="flex items-center justify-between font-label-sm text-label-sm text-on-surface-variant">
-              <span>يضاف على المبلغ المستحق</span>
+              <span>يبقى عليك</span>
               <span
                 className={`font-bold ${remaining > 0 ? 'text-error' : 'text-on-surface-variant'}`}
               >
@@ -1329,7 +1272,7 @@ export default function Suppliers() {
         title={statement ? `كشف حساب ${statement.name}` : ''}
         subtitle={
           statement
-            ? `المستحق: ${formatNumber(statement.balance)} ₪${Number(statement.credit || 0) > 0 ? ` • رصيد دائن: ${formatNumber(statement.credit)} ₪` : ''}`
+            ? `المطلوب: ${formatNumber(statement.balance)} ₪${Number(statement.credit || 0) > 0 ? ` · لنا عنده: ${formatNumber(statement.credit)} ₪` : ''}`
             : ''
         }
         icon="receipt"
@@ -1369,7 +1312,7 @@ export default function Suppliers() {
                     >
                       <div className="flex items-center justify-between">
                         <span className="font-label-md text-label-md font-bold text-on-surface">
-                          فاتورة شراء #{String(purchase.id).slice(0, 4).toUpperCase()}
+                          فاتورة {formatShortDate(purchase.created_at)}
                         </span>
                         <div className="flex items-center gap-1.5">
                           <span
@@ -1382,7 +1325,7 @@ export default function Suppliers() {
                           </span>
                           <button
                             onClick={() => requestEdit('purchase', purchase)}
-                            className="w-7 h-7 rounded-lg bg-surface-container-highest text-on-surface-variant active:scale-90 transition-transform flex items-center justify-center"
+                            className="w-10 h-10 rounded-lg bg-surface-container-highest text-on-surface-variant active:scale-90 transition-transform flex items-center justify-center"
                             aria-label="تعديل قيمة الفاتورة"
                             title="تعديل قيمة الفاتورة"
                           >
@@ -1396,14 +1339,11 @@ export default function Suppliers() {
                             className="font-label-sm text-label-sm text-on-surface-variant"
                             key={item.product_id || `${purchase.id}-${index}`}
                           >
-                            {item.quantity} × {item.name} — {formatNumber(item.unit_cost)} ₪
+                            {item.name}: {item.quantity} × {formatNumber(item.unit_cost)} ₪
                           </span>
                         ))}
                       </div>
                       <div className="mt-2 flex items-center justify-between">
-                        <span className="font-label-sm text-label-sm text-on-surface-variant">
-                          {formatShortDate(purchase.created_at)}
-                        </span>
                         <span className="font-label-md text-label-md font-bold text-on-surface">
                           الإجمالي: {formatNumber(purchase.total)} ₪
                         </span>
@@ -1416,8 +1356,8 @@ export default function Suppliers() {
           </div>
           <div className="flex flex-col gap-2">
             <span className="font-label-md text-label-md font-bold text-on-surface flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-[18px] text-error">outbox</span>سندات
-              الصرف
+              <span className="material-symbols-outlined text-[18px] text-error">outbox</span>
+              الدفعات
             </span>
             {statementVouchers.length === 0 ? (
               <div className="bg-surface-container-low rounded-xl p-space-sm text-center">
@@ -1438,14 +1378,16 @@ export default function Suppliers() {
                       </div>
                       <div className="flex flex-col min-w-0">
                         <span className="font-label-md text-label-md font-semibold text-on-surface">
-                          سند صرف #{String(voucher.id).slice(0, 4).toUpperCase()}
+                          دفعة {formatShortDate(voucher.created_at)}
                         </span>
-                        <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
-                          {voucher.note} • {voucher.method} • {formatShortDate(voucher.created_at)}
+                        <span className="text-body-sm text-on-surface-variant break-words">
+                          {[voucher.method, voucher.note !== statement?.name && voucher.note]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </span>
                         {Number(voucher.credit_added || 0) > 0 && (
                           <span className="font-label-sm text-label-sm text-primary font-semibold">
-                            منها {formatNumber(voucher.credit_added)} ₪ رصيد دائن
+                            منها {formatNumber(voucher.credit_added)} ₪ بقيت لنا عنده
                           </span>
                         )}
                       </div>
@@ -1453,9 +1395,9 @@ export default function Suppliers() {
                     <div className="flex flex-col items-end gap-1.5 shrink-0">
                       <button
                         onClick={() => requestEdit('voucher', voucher)}
-                        className="w-7 h-7 rounded-lg bg-surface-container-highest text-on-surface-variant active:scale-90 transition-transform flex items-center justify-center"
-                        aria-label="تعديل سند الصرف"
-                        title="تعديل سند الصرف"
+                        className="w-10 h-10 rounded-lg bg-surface-container-highest text-on-surface-variant active:scale-90 transition-transform flex items-center justify-center"
+                        aria-label="تعديل الدفعة"
+                        title="تعديل الدفعة"
                       >
                         <span className="material-symbols-outlined text-[16px]">edit</span>
                       </button>
@@ -1474,7 +1416,7 @@ export default function Suppliers() {
         open={!!pinRequest}
         onClose={() => setPinRequest(null)}
         title="رمز التعديل"
-        subtitle="هذه العملية تغيّر بيانات مالية مسجلة — أدخل رمز التعديل للمتابعة"
+        subtitle="مطلوب لتغيير بيانات مسجلة"
         icon="password"
         iconClass="bg-primary/10 text-primary"
         footer={
@@ -1482,7 +1424,7 @@ export default function Suppliers() {
             onClick={submitPin}
             className="w-full h-12 rounded-xl bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all"
           >
-            <span className="material-symbols-outlined text-[18px]">lock_open</span>تحقق من الرمز
+            <span className="material-symbols-outlined text-[18px]">lock_open</span>متابعة
           </button>
         }
       >
@@ -1499,19 +1441,15 @@ export default function Suppliers() {
             onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
           />
           <span className="font-label-sm text-label-sm text-on-surface-variant text-center">
-            أدخل رمز التعديل (٤ أرقام) لتعديل الدفعات وقيم الفواتير في كشف الحساب.
+            اكتب رمز التعديل المكوّن من 4 أرقام.
           </span>
         </div>
       </Modal>
       <Modal
         open={!!editVoucher}
         onClose={() => _26(null)}
-        title="تعديل سند صرف"
-        subtitle={
-          editVoucher
-            ? `سند #${String(editVoucher.id).slice(0, 4).toUpperCase()} — عدّل المبلغ أو افحص الخيارات`
-            : ''
-        }
+        title="تعديل دفعة"
+        subtitle={editVoucher ? `دفعة ${formatShortDate(editVoucher.created_at)}` : ''}
         icon="edit_note"
         iconClass="bg-error-container/40 text-error"
         footer={
@@ -1526,7 +1464,7 @@ export default function Suppliers() {
               onClick={deleteVoucher}
               className="h-12 px-5 rounded-xl bg-error-container text-on-error-container font-label-lg text-label-lg font-semibold active:scale-95 transition-transform flex items-center gap-1"
             >
-              <span className="material-symbols-outlined text-[18px]">delete</span>حذف السند
+              <span className="material-symbols-outlined text-[18px]">delete</span>حذف
             </button>
             <button
               onClick={saveVoucher}
@@ -1539,9 +1477,7 @@ export default function Suppliers() {
       >
         <div className="flex flex-col gap-space-sm">
           <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-              مبلغ السند (₪)
-            </label>
+            <label className="text-label-md font-semibold text-on-surface">مبلغ الدفعة (₪)</label>
             <input
               type="number"
               min="0"
@@ -1556,13 +1492,11 @@ export default function Suppliers() {
               }
             />
             <span className="font-label-sm text-label-sm text-on-surface-variant">
-              ضع ٠ إذا كنت لا تريد هذه الدفعة أصلاً — يعود المبلغ للمستحق على الحساب.
+              اكتب 0 لإلغاء الدفعة، فيعود المبلغ إلى المطلوب منك.
             </span>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-              طريقة الدفع
-            </label>
+            <label className="text-label-md font-semibold text-on-surface">طريقة الدفع</label>
             <select
               className="w-full h-12 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
               value={voucherForm.method}
@@ -1583,9 +1517,7 @@ export default function Suppliers() {
             </select>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-              ملاحظة السند
-            </label>
+            <label className="text-label-md font-semibold text-on-surface">ملاحظة</label>
             <input
               className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
               placeholder="ملاحظة قصيرة"
@@ -1630,7 +1562,7 @@ export default function Suppliers() {
       >
         <div className="flex flex-col gap-space-sm">
           <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
+            <label className="text-label-md font-semibold text-on-surface">
               إجمالي الفاتورة (₪)
             </label>
             <input

@@ -14,13 +14,13 @@ export default function SupplierPicker({ value, suppliers, onPick }) {
   }
 
   return (
-    <div className="relative">
-      <span className="absolute inset-y-0 right-3 flex items-center pointer-events-none text-on-surface-variant">
+    <div className="relative w-full">
+      <span className="absolute top-0 h-11 right-3 flex items-center pointer-events-none text-on-surface-variant">
         <span className="material-symbols-outlined text-[18px]">local_shipping</span>
       </span>
       <input
         className="w-full h-11 pr-10 pl-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
-        placeholder="اختر المورد من القائمة أو اتركه فارغاً (مصدر مجهول)"
+        placeholder="اختر من القائمة"
         value={text}
         onFocus={() => setOpen(true)}
         onChange={(e) => setText(e.target.value)}
@@ -62,15 +62,10 @@ export default function SupplierPicker({ value, suppliers, onPick }) {
           {text.trim() !== '' &&
             !suppliers.some((s) => s.toLowerCase() === text.trim().toLowerCase()) && (
               <div className="p-2.5 font-label-sm text-label-sm text-on-surface-variant border-t border-surface-container/60">
-                اختر من القائمة فقط — أو اتركه فارغاً للمصدر المجهول
+                اختر من القائمة، أو اترك الخانة فارغة.
               </div>
             )}
         </div>
-      )}
-      {text.trim() === '' && (
-        <span className="font-label-sm text-label-sm text-on-surface-variant">
-          سيُسجل الصنف بمصدر «مجهول».
-        </span>
       )}
     </div>
   )

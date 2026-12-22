@@ -15,7 +15,7 @@ export default function AppLayout() {
       <ToastProvider>
         <TopNav />
         <MobileHeader />
-        <main className="pt-[116px] md:pt-0 pb-24 md:pb-0">
+        <main className="pt-[var(--header-height)] lg:pt-0 pb-[calc(var(--bottom-bar-height)+1rem)]">
           <div className="mx-auto w-full max-w-[1440px]">
             <AndroidAppPrompt />
             <Outlet />

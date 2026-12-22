@@ -62,8 +62,8 @@ export default function AutoBackupCard() {
   }
 
   return (
-    <div className="flex items-center justify-between gap-space-sm">
-      <div className="flex items-center gap-space-sm min-w-0">
+    <div className="flex flex-wrap items-center justify-between gap-space-sm">
+      <div className="flex-1 min-w-[14rem] flex items-start gap-space-sm">
         <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary flex-shrink-0">
           <span className="material-symbols-outlined text-[22px]">update</span>
         </div>
@@ -85,7 +85,7 @@ export default function AutoBackupCard() {
         <button
           onClick={() => connect(!status.needsPermission)}
           disabled={busy}
-          className="bg-primary text-on-primary font-label-md text-label-md px-3 py-1.5 rounded-lg active:scale-95 transition-transform shadow-xs flex-shrink-0 disabled:opacity-60"
+          className="bg-primary text-on-primary text-label-lg h-11 px-space-md rounded-lg active:scale-95 transition-transform shadow-xs flex-shrink-0 disabled:opacity-60"
         >
           {status.needsPermission ? 'السماح' : status.folderName ? 'تغيير المجلد' : 'اختيار مجلد'}
         </button>
