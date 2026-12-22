@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Capacitor } from '@capacitor/core'
 import Modal from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
 import { db } from '../db'
 import { useCurrentUser } from '../hooks/useCurrentUser'
-import { expiryStatus, formatNumber, isExpired } from '../lib/format'
+import { formatExpiry, formatNumber, isExpired } from '../lib/format'
 import { normalizeBarcode, scanBarcode } from '../lib/scanner'
 import { categoryIcon, getProductsForSale } from '../lib/stock'
 import {
@@ -48,6 +48,7 @@ const lineKey = (productId, unit) => `${productId}:${unit}`
 
 export default function POS() {
   const location = useLocation()
+  const navigate = useNavigate()
   const autoScanRef = useRef(location.state?.autoScan === true)
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('all')
@@ -74,7 +75,6 @@ export default function POS() {
     }
   })
 
-  const [unitChoice, setUnitChoice] = useState({})
   const [cartOpen, setCartOpen] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [adjustOpen, setAdjustOpen] = useState(false)
@@ -146,8 +146,9 @@ export default function POS() {
     }
   }, [cartOpen])
 
-  const _39 = useLiveQuery(() => getProductsForSale(), [], []) || []
-  const productsById = useMemo(() => Object.fromEntries(_39.map((p) => [p.id, p])), [_39])
+  const loadedProducts = useLiveQuery(() => getProductsForSale())
+  const products = loadedProducts || []
+  const productsById = useMemo(() => Object.fromEntries(products.map((p) => [p.id, p])), [products])
 
   const batches =
     useLiveQuery(
@@ -175,9 +176,9 @@ export default function POS() {
     return grouped
   }, [batches])
 
-  const categories = buildCategories(_39)
+  const categories = buildCategories(products)
 
-  const filtered = _39.filter((p) => {
+  const filtered = products.filter((p) => {
     const q = query.trim().toLowerCase()
 
     const matchesQuery =
@@ -270,6 +271,12 @@ export default function POS() {
     return resolveUnitPrice({ ...line, batch_id: line.batch_id || batchForUnit(line)?.id })
   }
 
+  // Cost of a pack: that of the first batch that has one, or the product's own.
+  const nextCost = (product) => {
+    const batch = (batchesByProduct[product.id] || []).find((b) => Number(b.cost_per_unit) > 0)
+    return batch ? getBatchUnitCost(batch, product, 'pack') : getUnitCost(product, 'pack')
+  }
+
   // Fills in what depends on the line's unit and batch.
   const priceLine = (line) => ({
     ...line,
@@ -343,7 +350,7 @@ export default function POS() {
     )
   }
 
-  const addToCart = (product, unit = unitChoice[product.id] || 'pack') => {
+  const addToCart = (product, unit = 'pack') => {
     const key = lineKey(product.id, unit)
     const existing = cart[key]
 
@@ -397,8 +404,8 @@ export default function POS() {
     const normalized = normalizeBarcode(raw)
 
     return (
-      _39.find((p) => p.barcode && normalizeBarcode(p.barcode) === normalized) ||
-      _39.find((p) => p.sku && p.sku.trim().toLowerCase() === raw.toLowerCase())
+      products.find((p) => p.barcode && normalizeBarcode(p.barcode) === normalized) ||
+      products.find((p) => p.sku && p.sku.trim().toLowerCase() === raw.toLowerCase())
     )
   }
 
@@ -553,652 +560,412 @@ export default function POS() {
     }
   }
 
+  const isWide = () => window.matchMedia('(min-width: 1024px)').matches
+
+  const sorted = [...filtered.filter((p) => p.stock > 0), ...filtered.filter((p) => !(p.stock > 0))]
+
+  const chipClass = (selected) =>
+    `flex items-center gap-1.5 px-4 h-10 rounded-full text-label-md whitespace-nowrap shrink-0 transition-colors ${selected ? 'bg-primary text-on-primary' : 'bg-surface-container-lowest text-on-surface-variant border border-outline-variant/50 hover:bg-surface-container'}`
+
   return (
-    <div className="flex flex-col gap-space-md p-space-md pb-44">
-      <div className="flex items-center gap-space-sm sticky top-[100px] z-30">
-        <div className="flex-1 flex items-center bg-surface-container-lowest rounded-xl px-space-md py-2.5 shadow-sm">
-          <span className="material-symbols-outlined text-primary text-[22px] ml-space-sm">
-            search
-          </span>
-          <input
-            className="w-full bg-transparent font-body-md text-body-md text-on-surface placeholder:text-outline focus:outline-none"
-            placeholder="ابحث بالاسم، الباركود أو الكود..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && query.trim() && /^[0-9A-Za-z-]{3,}$/.test(query.trim())) {
-                e.preventDefault()
-                addByCode(query)
-              }
-            }}
-          />
-          {query && (
-            <button
-              onClick={() => setQuery('')}
-              aria-label="مسح البحث"
-              className="text-outline-variant hover:text-on-surface transition-colors"
-            >
-              <span className="material-symbols-outlined text-[18px]">close</span>
-            </button>
-          )}
-        </div>
-        <button
-          onClick={handleScan}
-          aria-label="مسح الباركود"
-          className="flex items-center justify-center w-11 h-11 rounded-xl bg-primary text-on-primary shadow-sm hover:bg-primary-container active:scale-95 transition-all shrink-0"
-        >
-          <span className="material-symbols-outlined text-[24px]">barcode_scanner</span>
-        </button>
-        <button
-          onClick={() => setRxOnly((v) => !v)}
-          aria-label="الأصناف بوصفة فقط"
-          className={`flex items-center justify-center w-11 h-11 rounded-xl shadow-sm active:scale-95 transition-all shrink-0 ${rxOnly ? 'bg-error-container text-on-error-container' : 'bg-surface-container-high text-on-surface-variant'}`}
-        >
-          <span className="material-symbols-outlined text-[22px]">prescriptions</span>
-        </button>
-      </div>
-      <div className="flex items-center gap-space-sm overflow-x-auto py-space-xs -mx-margin px-margin scrollbar-hide">
-        <button
-          onClick={() => setCategory('all')}
-          className={`cat-pill flex items-center gap-1.5 px-4 py-2 rounded-full font-label-md text-label-md whitespace-nowrap transition-all ${category === 'all' ? 'bg-primary text-on-primary shadow-sm' : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'}`}
-        >
-          <span className="material-symbols-outlined text-[18px]">medical_services</span>الكل
-        </button>
-        {categories.map((c) => (
-          <button
-            onClick={() => setCategory(c)}
-            className={`cat-pill flex items-center gap-1.5 px-4 py-2 rounded-full font-label-md text-label-md whitespace-nowrap transition-all ${category === c ? 'bg-primary text-on-primary shadow-sm' : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'}`}
-            key={c}
-          >
-            <span className="material-symbols-outlined text-[18px]">{categoryIcon(c)}</span>
-            {c}
-          </button>
-        ))}
-      </div>
-      {filtered.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-10 bg-surface-container-lowest rounded-xl shadow-sm text-center px-4">
-          <div className="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center text-outline mb-2">
-            <span className="material-symbols-outlined text-3xl">search_off</span>
-          </div>
-          <p className="font-label-lg text-label-lg font-bold text-on-surface">
-            لا توجد منتجات مطابقة
-          </p>
-          <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">
-            جرّب تعديل البحث أو إزالة التصنيف لعرض المنتجات.
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-space-sm">
-          {filtered.map((product) => {
-            const outOfStock = product.stock <= 0
-            const outOfStockLabel = product.expired_stock > 0 ? 'منتهي الصلاحية' : 'نافد'
-            const lowStock = !outOfStock && product.stock <= (product.low_stock_threshold ?? 2)
-            product.low_stock_threshold
-            const isRx = product.rx
-            const isSupplement = /مكمل|فيتامين/i.test(product.category || '')
-
-            const badge = isRx
-              ? {
-                  text: 'وصفة',
-                  icon: 'prescriptions',
-                  cls: 'bg-error-container text-on-error-container',
+    <div
+      className={`p-space-md lg:pb-space-md lg:grid lg:grid-cols-[minmax(0,1fr)_25rem] lg:gap-space-lg lg:items-start ${items.length > 0 ? 'pb-24' : ''}`}
+    >
+      <div className="flex flex-col gap-space-sm min-w-0">
+        <div className="sticky top-[var(--header-height)] z-30 -mx-space-md px-space-md -mt-space-md pt-space-md pb-space-xs bg-background flex items-center gap-space-sm">
+          <div className="relative flex-1 min-w-0">
+            <span className="absolute inset-y-0 right-3 flex items-center pointer-events-none text-primary">
+              <span className="material-symbols-outlined text-[22px]">search</span>
+            </span>
+            <input
+              className="w-full h-12 pr-11 pl-11 rounded-xl bg-surface-container-lowest text-body-lg text-on-surface"
+              placeholder="ابحث بالاسم أو الباركود"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && query.trim() && /^[0-9A-Za-z-]{3,}$/.test(query.trim())) {
+                  e.preventDefault()
+                  addByCode(query)
                 }
-              : lowStock
-                ? {
-                    text: `متبقي ${formatNumber(product.stock)}`,
-                    icon: '',
-                    cls: 'bg-secondary-container text-on-secondary-container',
-                  }
-                : isSupplement
-                  ? {
-                      text: 'مكمل',
-                      icon: '',
-                      cls: 'bg-surface-container-lowest/90 text-primary',
-                    }
-                  : {
-                      text: 'عام',
-                      icon: '',
-                      cls: 'bg-surface-container-lowest/90 text-primary',
-                    }
-
-            return (
-              <article
-                className="bg-surface-container-lowest rounded-xl p-space-sm flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow relative"
-                key={product.id}
-              >
-                <div className="relative w-full aspect-square rounded-lg overflow-hidden bg-surface-container-low flex items-center justify-center text-primary mb-space-xs">
-                  <span className="material-symbols-outlined text-[44px]">
-                    {categoryIcon(product.category)}
-                  </span>
-                  <div
-                    className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded font-label-sm text-label-sm font-medium flex items-center gap-0.5 ${badge.cls}`}
-                  >
-                    {badge.icon && (
-                      <span className="material-symbols-outlined text-[12px]">{badge.icon}</span>
-                    )}
-                    {badge.text}
-                  </div>
-                  {outOfStock && (
-                    <div className="absolute bottom-1.5 right-1.5 bg-surface-container-lowest px-1.5 py-0.5 rounded font-label-sm text-label-sm text-error font-bold">
-                      {outOfStockLabel}
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-0.5 gap-1">
-                    <span
-                      className={`font-label-sm text-label-sm font-semibold truncate ${outOfStock ? 'text-error' : lowStock ? 'text-on-secondary-container' : 'text-secondary'}`}
-                    >
-                      {outOfStock
-                        ? outOfStockLabel
-                        : lowStock
-                          ? 'مخزون حرج'
-                          : `متوفر (${formatStock(product.stock)})`}
-                    </span>
-                    {product.scientific && (
-                      <span className="font-label-sm text-label-sm text-outline truncate" dir="ltr">
-                        {product.scientific}
-                      </span>
-                    )}
-                  </div>
-                  <h4 className="font-label-lg text-label-lg text-on-surface truncate leading-tight">
-                    {product.name}
-                  </h4>
-                  <p className="font-label-sm text-label-sm text-on-surface-variant truncate">
-                    {product.category}
-                  </p>
-                  {(Number(product.pack_pills) || 0) > 0 && (
-                    <div className="flex items-center gap-1 mt-1 flex-wrap">
-                      {(Number(product.pack_strips) || 0) > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-md bg-surface-container-low text-on-surface-variant font-label-sm text-label-sm flex items-center gap-0.5">
-                          <span className="material-symbols-outlined text-[12px] text-outline">
-                            view_column
-                          </span>
-                          {product.pack_strips} أشرطة
-                        </span>
-                      )}
-                      <span className="px-1.5 py-0.5 rounded-md bg-surface-container-low text-on-surface-variant font-label-sm text-label-sm flex items-center gap-0.5">
-                        <span className="material-symbols-outlined text-[12px] text-outline">
-                          medication
-                        </span>
-                        {Number(product.pack_strips) > 0
-                          ? `${product.pack_pills} حبات (${Math.round((Number(product.pack_pills) / Number(product.pack_strips)) * 100) / 100} بالشريط)`
-                          : `${product.pack_pills} حبات`}
-                      </span>
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center justify-between mt-space-sm pt-space-xs">
-                  <div className="flex flex-col">
-                    <div className="flex items-baseline gap-space-xs">
-                      <div className="flex flex-col">
-                        <span className="font-label-sm text-label-sm text-outline">السعر</span>
-                        <span className="font-headline-sm text-headline-sm text-primary font-bold leading-tight">
-                          {formatNumber(nextPrice(product, 'pack'))}{' '}
-                          <span className="font-label-sm text-label-sm font-normal">₪</span>
-                        </span>
-                      </div>
-                      <div className="flex flex-col">
-                        <span className="font-label-sm text-label-sm text-outline/80">التكلفة</span>
-                        {(() => {
-                          const costBatch = (batchesByProduct[product.id] || []).find(
-                            (b) =>
-                              Number.isFinite(Number(b.cost_per_unit)) &&
-                              Number(b.cost_per_unit) > 0,
-                          )
-
-                          const cost = costBatch
-                            ? getBatchUnitCost(costBatch, product, unitChoice[product.id] || 'pack')
-                            : getUnitCost(product, unitChoice[product.id] || 'pack')
-
-                          if (Number.isFinite(cost) && cost > 0) {
-                            return (
-                              <span className="font-label-md text-label-md text-on-surface-variant font-bold leading-tight">
-                                {formatNumber(cost)}{' '}
-                                <span className="font-label-sm text-label-sm font-normal">₪</span>
-                              </span>
-                            )
-                          }
-
-                          return (
-                            <span className="font-label-md text-label-md text-outline leading-tight">
-                              —
-                            </span>
-                          )
-                        })()}
-                      </div>
-                    </div>
-                  </div>
-                  {outOfStock ? (
-                    <span className="font-label-sm text-label-sm text-error font-semibold">
-                      للطلب من المورد
-                    </span>
-                  ) : (
-                    <button
-                      onClick={() => addToCart(product, unitChoice[product.id] || 'pack')}
-                      aria-label={`إضافة ${product.name}`}
-                      className="w-10 h-10 rounded-xl bg-primary text-on-primary flex items-center justify-center hover:bg-primary-container active:scale-90 transition-all shadow-sm"
-                    >
-                      <span className="material-symbols-outlined text-[20px]">add</span>
-                    </button>
-                  )}
-                </div>
-                {!outOfStock && availableUnits(product).length > 1 && (
-                  <div className="flex items-center gap-1 mt-2">
-                    {availableUnits(product).map((unit) => {
-                      const selected = (unitChoice[product.id] || 'pack') === unit
-
-                      return (
-                        <button
-                          onClick={() =>
-                            setUnitChoice((prev) => ({
-                              ...prev,
-                              [product.id]: unit,
-                            }))
-                          }
-                          className={`flex-1 h-8 rounded-lg font-label-sm text-label-sm font-semibold flex items-center justify-center gap-1 transition-all ${selected ? 'bg-primary text-on-primary shadow-sm' : 'bg-surface-container-low text-on-surface-variant'}`}
-                          key={unit}
-                        >
-                          <span>{unitLabel(unit)}</span>
-                          <span className={selected ? 'opacity-90' : 'text-primary font-bold'}>
-                            {formatNumber(nextPrice(product, unit))}
-                          </span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                )}
-              </article>
-            )
-          })}
-        </div>
-      )}
-      {items.length > 0 && (
-        <>
-          {cartOpen && (
-            <div
-              className="fixed inset-0 z-40 bg-inverse-surface/40 backdrop-blur-sm"
-              onClick={() => setCartOpen(false)}
+              }}
             />
-          )}
-          <div className="fixed inset-x-0 bottom-16 z-[45] bg-surface-container-lowest rounded-t-3xl shadow-[0_-8px_30px_rgba(0,0,0,0.12)] transition-transform duration-300 ease-in-out">
-            <div
-              className="pt-3 pb-2 px-margin flex flex-col items-center cursor-pointer"
-              onClick={() => setCartOpen((v) => !v)}
-            >
-              <div className="w-12 h-1.5 bg-outline-variant/60 rounded-full mb-2" />
-              <div className="w-full flex items-center justify-between">
-                <div className="flex items-center gap-space-sm">
-                  <div className="relative w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-bold">
-                    <span className="material-symbols-outlined text-[20px]">shopping_cart</span>
-                    <span className="absolute -top-1.5 -right-1.5 bg-primary text-on-primary text-[10px] w-5 h-5 rounded-full flex items-center justify-center font-semibold">
-                      {itemCount}
-                    </span>
-                  </div>
-                  <div className="flex flex-col">
-                    <span className="font-label-lg text-label-lg text-on-surface font-bold">
-                      سلة المشتريات الحالية
-                    </span>
-                    <span className="font-label-sm text-label-sm text-on-surface-variant">
-                      رقم الفاتورة: #{invoiceNo}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-space-sm">
-                  <div className="text-left">
-                    <span className="font-label-sm text-label-sm text-outline block">
-                      الإجمالي الكلي
-                    </span>
-                    <span className="font-headline-sm text-headline-sm text-primary font-bold">
-                      {formatNumber(total)}{' '}
-                      <span className="font-label-sm text-label-sm font-medium">₪</span>
-                    </span>
-                  </div>
-                  <button
-                    className="w-8 h-8 rounded-full bg-surface-container-low flex items-center justify-center text-on-surface-variant transition-transform"
-                    style={{
-                      transform: cartOpen ? 'rotate(180deg)' : 'none',
-                    }}
-                    aria-label="فتح أو إغلاق السلة"
-                  >
-                    <span className="material-symbols-outlined text-[20px]">expand_less</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-            {cartOpen && (
-              <div className="max-h-[55dvh] overflow-y-auto overscroll-contain px-margin pb-space-md space-y-space-md">
-                <div className="space-y-space-xs pt-space-xs">
-                  {items.map((item) => {
-                    const gross = lineAmount(item)
-                    const storedCost = Number(item.unit_cost)
-
-                    const unitCost =
-                      (Number.isFinite(storedCost) && storedCost > 0
-                        ? storedCost
-                        : getUnitCost(item, item.unit || 'pack')) || 0
-
-                    const totalCost = unitCost * (item.qty || 1)
-
-                    const discountShare =
-                      discount !== 0 && subtotal > 0 ? discount * (gross / subtotal) : 0
-
-                    const profitBefore = gross - totalCost
-                    const profitAfter = gross - discountShare - totalCost
-                    const roundUpShare = Math.max(0, -discountShare)
-
-                    return (
-                      <div
-                        className="flex flex-col gap-2 p-space-sm bg-surface-container-low rounded-xl"
-                        key={item.key}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex-1 min-w-0 pr-space-xs">
-                            <h5 className="font-label-md text-label-md text-on-surface font-semibold truncate">
-                              {item.name}
-                            </h5>
-                            <span className="font-label-sm text-label-sm text-on-surface-variant">
-                              {formatNumber(item.unit_price ?? item.price)} ₪ للـ
-                              {unitLabel(item.unit)}
-                              {Number(item.unit_cost) > 0 && (
-                                <span className="text-outline">
-                                  {' '}
-                                  • التكلفة {formatNumber(item.unit_cost)} ₪
-                                </span>
-                              )}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-space-sm">
-                            <div className="flex items-center bg-surface-container-lowest rounded-lg px-1 py-0.5 shadow-sm">
-                              <button
-                                onClick={() => changeQty(item, -1)}
-                                className="w-7 h-7 rounded bg-surface-container text-on-surface flex items-center justify-center active:scale-95 text-sm"
-                              >
-                                -
-                              </button>
-                              <span className="w-7 text-center font-label-md text-label-md font-bold text-on-surface">
-                                {item.qty}
-                              </span>
-                              <button
-                                onClick={() => changeQty(item, 1)}
-                                className="w-7 h-7 rounded bg-primary text-on-primary flex items-center justify-center active:scale-95 text-sm"
-                              >
-                                +
-                              </button>
-                            </div>
-                            <span className="font-label-md text-label-md text-primary font-bold min-w-[54px] text-left">
-                              {formatNumber(gross)}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          <span className="px-2 py-1 rounded-lg bg-surface-container-lowest font-label-sm text-label-sm text-on-surface-variant flex items-center gap-1">
-                            <span className="material-symbols-outlined text-[14px] text-outline">
-                              payments
-                            </span>
-                            <span className="font-semibold text-on-surface">
-                              {formatNumber(item.unit_price ?? item.price)} ₪
-                            </span>
-                            <span className="text-outline">للـ{unitLabel(item.unit)}</span>
-                          </span>
-                          <span
-                            className={`px-2 py-1 rounded-lg font-label-sm text-label-sm flex items-center gap-1 ${unitCost > 0 ? 'bg-surface-container-lowest text-on-surface-variant' : 'bg-surface-container-lowest text-outline'}`}
-                          >
-                            <span className="material-symbols-outlined text-[14px] text-outline">
-                              payments
-                            </span>
-                            <span className="text-outline">التكلفة</span>
-                            <span className="font-semibold text-on-surface">
-                              {unitCost > 0 ? `${formatNumber(unitCost)} ₪` : 'غير محددة'}
-                            </span>
-                          </span>
-                          {discount > 0 && (
-                            <span className="px-2 py-1 rounded-lg bg-error-container/40 font-label-sm text-label-sm text-error font-semibold flex items-center gap-1">
-                              <span className="material-symbols-outlined text-[14px]">percent</span>
-                              خصم − {formatNumber(discountShare)} ₪
-                            </span>
-                          )}
-                          {roundUpShare > 0 && (
-                            <span className="px-2 py-1 rounded-lg bg-tertiary-container/40 font-label-sm text-label-sm text-tertiary font-semibold flex items-center gap-1">
-                              <span className="material-symbols-outlined text-[14px]">
-                                trending_up
-                              </span>
-                              تقريب + {formatNumber(roundUpShare)} ₪
-                            </span>
-                          )}
-                          <span
-                            className={`px-2 py-1 rounded-lg font-label-sm text-label-sm font-bold flex items-center gap-1 ${profitAfter >= 0 ? 'bg-secondary-container/50 text-secondary' : 'bg-error-container/50 text-error'}`}
-                          >
-                            <span className="material-symbols-outlined text-[14px]">
-                              trending_up
-                            </span>
-                            {discount > 0
-                              ? 'الربح بعد الخصم'
-                              : roundUpShare > 0
-                                ? 'الربح بعد التقريب'
-                                : 'الربح'}{' '}
-                            {formatNumber(profitAfter)} ₪
-                          </span>
-                          {discount > 0 && (
-                            <span className="px-2 py-1 rounded-lg bg-surface-container-lowest font-label-sm text-label-sm text-on-surface-variant flex items-center gap-1">
-                              <span className="text-outline">قبل الخصم:</span>
-                              <span className="font-semibold text-on-surface">
-                                {formatNumber(profitBefore)} ₪
-                              </span>
-                            </span>
-                          )}
-                          {roundUpShare > 0 && (
-                            <span className="px-2 py-1 rounded-lg bg-surface-container-lowest font-label-sm text-label-sm text-on-surface-variant flex items-center gap-1">
-                              <span className="text-outline">قبل التقريب:</span>
-                              <span className="font-semibold text-on-surface">
-                                {formatNumber(profitBefore)} ₪
-                              </span>
-                            </span>
-                          )}
-                        </div>
-                        {availableUnits(item).length > 1 && (
-                          <div className="flex items-center gap-1.5">
-                            {availableUnits(item).map((unit) => {
-                              const selected = (item.unit || 'pack') === unit
-
-                              return (
-                                <button
-                                  onClick={() => changeUnit(item, unit)}
-                                  className={`flex-1 h-8 rounded-lg font-label-sm text-label-sm font-semibold flex items-center justify-center gap-1 transition-all ${selected ? 'bg-primary text-on-primary shadow-sm' : 'bg-surface-container-lowest text-on-surface-variant'}`}
-                                  key={unit}
-                                >
-                                  <span>{unitLabel(unit)}</span>
-                                  <span
-                                    className={selected ? 'opacity-90' : 'text-primary font-bold'}
-                                  >
-                                    {formatNumber(resolveUnitPrice({ ...item, unit }))}
-                                  </span>
-                                </button>
-                              )
-                            })}
-                          </div>
-                        )}
-                        {(batchesByProduct[item.id] || []).length > 1 && (
-                          <div className="flex flex-col gap-1.5 mt-1">
-                            <span className="font-label-sm text-label-sm text-on-surface-variant flex items-center gap-1">
-                              <span className="material-symbols-outlined text-[14px]">layers</span>
-                              البيع من الدفعة:
-                              {item.batch_id && findBatch(item.id, item.batch_id) && (
-                                <span className="text-secondary font-semibold">
-                                  «{findBatch(item.id, item.batch_id).batch_number || 'بدون رقم'}»
-                                </span>
-                              )}
-                            </span>
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                onClick={() => changeBatch(item, null)}
-                                className={`h-8 px-2.5 rounded-lg font-label-sm text-label-sm font-semibold flex items-center gap-1 transition-all border ${item.batch_id ? 'bg-surface-container-lowest text-on-surface-variant border-outline-variant' : 'bg-primary text-on-primary border-primary shadow-sm'}`}
-                              >
-                                <span className="material-symbols-outlined text-[14px]">
-                                  swap_horiz
-                                </span>
-                                آلي (الأقدم أولاً)
-                              </button>
-                              {(batchesByProduct[item.id] || []).map((batch) => {
-                                const selected = item.batch_id === batch.id
-                                const expiry = expiryStatus(batch.expiry_date)
-
-                                const hasCost =
-                                  Number.isFinite(Number(batch.cost_per_unit)) &&
-                                  Number(batch.cost_per_unit) > 0
-
-                                return (
-                                  <button
-                                    onClick={() => changeBatch(item, batch.id)}
-                                    className={`h-8 px-2.5 rounded-lg font-label-sm text-label-sm font-semibold flex items-center gap-1 transition-all border ${selected ? 'bg-secondary-container text-on-secondary-container border-secondary shadow-sm' : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant'}`}
-                                    title={`${batch.batch_number || 'بدون رقم'} — تنتهي ${expiry.label} — ${formatNumber(batch.quantity)} علبة`}
-                                    key={batch.id}
-                                  >
-                                    <span className="max-w-[90px] truncate">
-                                      {batch.batch_number || 'بدون رقم'}
-                                    </span>
-                                    <span
-                                      className={`w-2 h-2 rounded-full ${expiry.tone === 'error' ? 'bg-error' : expiry.tone === 'warning' ? 'bg-amber-400' : 'bg-secondary'}`}
-                                    />
-                                    <span>{formatNumber(batch.quantity)} عب</span>
-                                    {hasCost && (
-                                      <span
-                                        className={
-                                          selected ? 'opacity-80' : 'text-primary font-bold'
-                                        }
-                                      >
-                                        {formatNumber(Number(batch.cost_per_unit))}
-                                      </span>
-                                    )}
-                                    {getBatchUnitPrice(batch, item, item.unit) != null && (
-                                      <span
-                                        className={
-                                          selected ? 'opacity-80' : 'text-secondary font-bold'
-                                        }
-                                      >
-                                        بـ {formatNumber(getBatchUnitPrice(batch, item, item.unit))}
-                                      </span>
-                                    )}
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-                <div className="bg-surface-container-high/60 rounded-xl p-space-sm space-y-1.5">
-                  <div className="flex items-center justify-between font-label-sm text-label-sm text-on-surface-variant">
-                    <span>
-                      {discount > 0
-                        ? 'المجموع قبل الخصم'
-                        : roundUp > 0
-                          ? 'المجموع قبل التقريب'
-                          : 'المجموع الفرعي'}
-                    </span>
-                    <span>{formatNumber(subtotal)} ₪</span>
-                  </div>
-                  <button
-                    onClick={() => setAdjustOpen((v) => !v)}
-                    className={`w-full flex items-center justify-between p-2.5 rounded-xl transition-all active:scale-[0.99] ${adjustOpen || discount !== 0 ? 'bg-secondary-container/40' : 'bg-surface-container-low'}`}
-                  >
-                    <span className="flex items-center gap-1.5 font-label-sm text-label-sm font-semibold text-on-surface">
-                      <span className="material-symbols-outlined text-[16px] text-secondary">
-                        tune
-                      </span>
-                      تسوية السعر النهائي
-                    </span>
-                    <span
-                      className={`font-label-sm text-label-sm font-bold ${discount !== 0 ? 'text-secondary' : 'text-on-surface-variant'}`}
-                    >
-                      {discount > 0
-                        ? `− ${formatNumber(discount)} ₪ خصم`
-                        : roundUp > 0
-                          ? `+ ${formatNumber(roundUp)} ₪ تقريب`
-                          : 'بدون تعديل'}
-                    </span>
-                  </button>
-                  {adjustOpen && (
-                    <div className="flex flex-col gap-1.5 p-2.5 rounded-xl bg-surface-container-low">
-                      <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                        السعر الإجمالي النهائي (₪)
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        placeholder={formatNumber(subtotal)}
-                        className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface font-body-lg text-body-lg text-primary font-bold focus:outline-none focus:ring-2 focus:ring-primary/20"
-                        value={finalPrice}
-                        onChange={(e) => setFinalPrice(e.target.value)}
-                      />
-                      <span className="font-body-sm text-body-sm text-on-surface-variant">
-                        اكتب المبلغ النهائي اللي حيقبّضه الزبون — أقل من الإجمالي = خصم، وأعلى منه =
-                        تقريب للسعر (مثلاً من 6.88 لـ 7) وتُحسب المبيعات والربح على السعر المكتوب.
-                      </span>
-                      <span className="font-label-sm text-label-sm text-secondary font-semibold">
-                        استشاري: {formatNumber(subtotal)} ₪ — لو ما بدك تعدّل اترك الخانة فاضية.
-                      </span>
-                    </div>
-                  )}
-                  {discount > 0 && (
-                    <div className="flex items-center justify-between font-label-sm text-label-sm text-error font-semibold">
-                      <span>قيمة الخصم الممنوح</span>
-                      <span>− {formatNumber(discount)} ₪</span>
-                    </div>
-                  )}
-                  {roundUp > 0 && (
-                    <div className="flex items-center justify-between font-label-sm text-label-sm text-secondary font-semibold">
-                      <span>قيمة التقريب (زيادة على الإجمالي)</span>
-                      <span>+ {formatNumber(roundUp)} ₪</span>
-                    </div>
-                  )}
-                  <div
-                    className={`flex items-center justify-between font-label-md text-label-md font-bold ${netProfit >= 0 ? 'text-secondary' : 'text-error'}`}
-                  >
-                    <span className="flex items-center gap-1">
-                      <span className="material-symbols-outlined text-[18px]">savings</span>صافي ربح
-                      هذه الفاتورة
-                      {discount > 0 && (
-                        <span className="font-label-sm text-label-sm text-on-surface-variant font-normal">
-                          (بعد الخصم)
-                        </span>
-                      )}
-                      {roundUp > 0 && (
-                        <span className="font-label-sm text-label-sm text-on-surface-variant font-normal">
-                          (بعد التقريب)
-                        </span>
-                      )}
-                    </span>
-                    <span>{formatNumber(netProfit)} ₪</span>
-                  </div>
-                  <div className="pt-1.5 flex items-center justify-between font-headline-sm text-headline-sm text-on-surface font-bold">
-                    <span>
-                      الإجمالي النهائي{' '}
-                      {discount > 0 ? '(بعد الخصم)' : roundUp > 0 ? '(بعد التقريب)' : ''}
-                    </span>
-                    <span className="text-primary">{formatNumber(total)} ₪</span>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setConfirmOpen(true)}
-                  className="w-full h-14 rounded-2xl bg-secondary text-on-secondary font-headline-sm text-headline-sm font-bold flex items-center justify-center gap-space-sm shadow-md hover:bg-primary active:scale-[0.99] transition-all"
-                >
-                  <span className="material-symbols-outlined text-[24px]">point_of_sale</span>إتمام
-                  البيع وإصدار الفاتورة
-                </button>
-              </div>
+            {query && (
+              <button
+                onClick={() => setQuery('')}
+                aria-label="مسح البحث"
+                className="absolute inset-y-0 left-0 w-11 flex items-center justify-center text-on-surface-variant"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
             )}
           </div>
-        </>
+          <button
+            onClick={handleScan}
+            aria-label="مسح الباركود"
+            className="flex items-center justify-center gap-1.5 h-12 px-3 rounded-xl bg-primary text-on-primary text-label-lg active:scale-95 transition-transform shrink-0"
+          >
+            <span className="material-symbols-outlined text-[24px]">barcode_scanner</span>
+            <span className="hidden sm:inline">مسح الباركود</span>
+          </button>
+        </div>
+        <div className="flex items-center gap-space-xs overflow-x-auto -mx-margin px-margin scrollbar-hide">
+          <button onClick={() => setCategory('all')} className={chipClass(category === 'all')}>
+            الكل
+          </button>
+          <button
+            onClick={() => setRxOnly((v) => !v)}
+            aria-label="الأصناف بوصفة فقط"
+            aria-pressed={rxOnly}
+            className={chipClass(rxOnly)}
+          >
+            <span className="material-symbols-outlined text-[18px]">prescriptions</span>
+            بوصفة فقط
+          </button>
+          {categories.map((c) => (
+            <button onClick={() => setCategory(c)} className={chipClass(category === c)} key={c}>
+              <span className="material-symbols-outlined text-[18px]">{categoryIcon(c)}</span>
+              {c}
+            </button>
+          ))}
+        </div>
+        {!loadedProducts ? null : filtered.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-10 bg-surface-container-lowest rounded-xl shadow-sm text-center px-4">
+            <div className="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center text-outline mb-2">
+              <span className="material-symbols-outlined text-3xl">
+                {products.length === 0 ? 'inventory_2' : 'search_off'}
+              </span>
+            </div>
+            <p className="text-label-lg text-on-surface">
+              {products.length === 0 ? 'لا توجد أصناف للبيع بعد' : 'لا توجد أصناف مطابقة'}
+            </p>
+            <p className="text-body-sm text-on-surface-variant mt-1">
+              {products.length === 0
+                ? 'أضف أول صنف مع سعره وكميته، وسيظهر هنا للبيع.'
+                : 'جرّب اسماً آخر أو اختر «الكل».'}
+            </p>
+            {products.length === 0 && (
+              <button
+                onClick={() => navigate('/inventory', { state: { add: true } })}
+                className="mt-space-sm h-11 px-5 rounded-xl bg-primary text-on-primary text-label-lg flex items-center gap-1.5"
+              >
+                <span className="material-symbols-outlined text-[20px]">add</span>إضافة صنف
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-space-sm">
+            {sorted.map((product) => {
+              const outOfStock = product.stock <= 0
+              const lowStock = !outOfStock && product.stock <= (product.low_stock_threshold ?? 2)
+              const cost = nextCost(product)
+
+              return (
+                <article
+                  className="bg-surface-container-lowest rounded-xl p-space-sm flex flex-col justify-between gap-space-sm shadow-sm"
+                  key={product.id}
+                >
+                  <div className="flex items-start gap-space-sm">
+                    <span
+                      className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${outOfStock ? 'bg-surface-container text-outline' : 'bg-primary/10 text-primary'}`}
+                    >
+                      <span className="material-symbols-outlined text-[24px]">
+                        {categoryIcon(product.category)}
+                      </span>
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <h4 className="text-body-lg font-semibold text-on-surface break-words">
+                        {product.name}
+                      </h4>
+                      {product.scientific && (
+                        <p className="text-body-sm text-on-surface-variant break-words">
+                          <bdi>{product.scientific}</bdi>
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-label-md">
+                        <span
+                          className={
+                            outOfStock || lowStock ? 'text-error font-semibold' : 'text-secondary'
+                          }
+                        >
+                          {outOfStock
+                            ? product.expired_stock > 0
+                              ? 'منتهي الصلاحية'
+                              : 'نفد من المخزون'
+                            : `${lowStock ? 'باقي' : 'متوفر'} ${formatStock(product.stock)} علبة`}
+                        </span>
+                        {product.rx && (
+                          <span className="px-2 rounded-full bg-error-container text-on-error-container">
+                            بوصفة
+                          </span>
+                        )}
+                        {cost > 0 && (
+                          <span className="text-on-surface-variant">
+                            التكلفة {formatNumber(cost)} ₪
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  {!outOfStock && (
+                    <div className="flex flex-wrap gap-space-xs">
+                      {availableUnits(product).map((unit) => {
+                        const inCart = cart[lineKey(product.id, unit)]?.qty || 0
+
+                        return (
+                          <button
+                            onClick={() => addToCart(product, unit)}
+                            aria-label={`إضافة ${product.name} (${unitLabel(unit)})`}
+                            className={`relative flex-1 min-w-[5.5rem] min-h-[3.25rem] px-2 py-1 rounded-xl flex flex-col items-center justify-center active:scale-95 transition-all ${inCart > 0 ? 'bg-primary text-on-primary' : 'bg-primary/10 text-primary hover:bg-primary/20'}`}
+                            key={unit}
+                          >
+                            <span className="text-label-md flex items-center gap-0.5 whitespace-nowrap">
+                              <span className="material-symbols-outlined text-[16px]">add</span>
+                              {unitLabel(unit)}
+                              {inCart > 0 && <b>({inCart})</b>}
+                            </span>
+                            <span className="text-label-lg font-bold whitespace-nowrap">
+                              {formatNumber(nextPrice(product, unit))} ₪
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        )}
+      </div>
+      {cartOpen && items.length > 0 && (
+        <div
+          className="lg:hidden fixed inset-0 z-[44] bg-inverse-surface/40"
+          onClick={() => setCartOpen(false)}
+        />
       )}
+      <aside
+        className={`${items.length > 0 ? 'flex' : 'hidden lg:flex'} flex-col fixed lg:sticky inset-x-0 lg:inset-x-auto bottom-[var(--bottom-bar-height)] lg:bottom-auto lg:top-[calc(var(--header-height)+1rem)] z-[45] lg:z-10 max-h-[calc(100dvh-var(--header-height)-var(--bottom-bar-height)-1.5rem)] lg:max-h-[calc(100dvh-var(--header-height)-2rem)] bg-surface-container-lowest rounded-t-2xl lg:rounded-2xl shadow-[0_-8px_30px_rgba(0,0,0,0.14)] lg:shadow-card overflow-hidden`}
+        aria-label="الفاتورة الحالية"
+      >
+        <button
+          type="button"
+          onClick={() => !isWide() && setCartOpen((v) => !v)}
+          aria-label="فتح أو إغلاق السلة"
+          aria-expanded={cartOpen}
+          className={`shrink-0 w-full px-margin py-3 flex items-center justify-between gap-space-sm text-right lg:cursor-default lg:bg-surface-container-lowest lg:text-on-surface ${cartOpen ? 'bg-surface-container-lowest text-on-surface' : 'bg-primary text-on-primary'}`}
+        >
+          <span className="flex items-center gap-space-sm min-w-0">
+            <span className="material-symbols-outlined text-[24px] shrink-0">shopping_cart</span>
+            <span className="flex flex-col min-w-0">
+              <span className="text-label-lg font-bold">
+                {cartOpen ? 'الفاتورة الحالية' : <span className="lg:hidden">عرض السلة</span>}
+                {!cartOpen && <span className="hidden lg:inline">الفاتورة الحالية</span>}
+              </span>
+              <span className="text-label-md opacity-90">
+                {itemCount > 0 ? `عدد القطع: ${itemCount}` : `فاتورة رقم ${invoiceNo}`}
+              </span>
+            </span>
+          </span>
+          <span className="flex items-center gap-space-xs shrink-0">
+            <span className="text-headline-md font-bold">{formatNumber(total)} ₪</span>
+            <span
+              className={`lg:hidden material-symbols-outlined text-[24px] transition-transform ${cartOpen ? 'rotate-180' : ''}`}
+            >
+              expand_less
+            </span>
+          </span>
+        </button>
+        {items.length === 0 ? (
+          <div className="px-space-md pb-space-xl pt-space-md text-center">
+            <span className="material-symbols-outlined text-[40px] text-outline">
+              add_shopping_cart
+            </span>
+            <p className="text-body-md text-on-surface-variant mt-1">
+              اضغط على سعر الصنف لإضافته إلى الفاتورة.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div
+              className={`${cartOpen ? 'flex' : 'hidden'} lg:flex flex-col gap-space-sm flex-1 min-h-0 overflow-y-auto overscroll-contain px-margin py-space-xs`}
+            >
+              {items.map((item) => {
+                const gross = lineAmount(item)
+                const storedCost = Number(item.unit_cost)
+
+                const unitCost =
+                  (Number.isFinite(storedCost) && storedCost > 0
+                    ? storedCost
+                    : getUnitCost(item, item.unit || 'pack')) || 0
+
+                const discountShare =
+                  discount !== 0 && subtotal > 0 ? discount * (gross / subtotal) : 0
+
+                const profit = gross - discountShare - unitCost * (item.qty || 1)
+                const units = availableUnits(item)
+                const itemBatches = batchesByProduct[item.id] || []
+
+                return (
+                  <div
+                    className="flex flex-col gap-space-xs p-space-sm bg-surface-container-low rounded-xl shrink-0"
+                    key={item.key}
+                  >
+                    <div className="flex items-start justify-between gap-space-sm">
+                      <h5 className="text-label-lg text-on-surface min-w-0 break-words">
+                        {item.name}
+                      </h5>
+                      <span className="text-body-lg text-primary font-bold shrink-0">
+                        {formatNumber(gross)} ₪
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-space-xs">
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => changeQty(item, -1)}
+                          aria-label={item.qty > 1 ? 'إنقاص الكمية' : 'حذف من الفاتورة'}
+                          className="w-10 h-10 rounded-lg bg-surface-container-highest text-on-surface flex items-center justify-center active:scale-95"
+                        >
+                          <span className="material-symbols-outlined text-[20px]">
+                            {item.qty > 1 ? 'remove' : 'delete'}
+                          </span>
+                        </button>
+                        <span className="min-w-[2.25rem] text-center text-body-lg font-bold text-on-surface">
+                          {item.qty}
+                        </span>
+                        <button
+                          onClick={() => changeQty(item, 1)}
+                          aria-label="زيادة الكمية"
+                          className="w-10 h-10 rounded-lg bg-primary text-on-primary flex items-center justify-center active:scale-95"
+                        >
+                          <span className="material-symbols-outlined text-[20px]">add</span>
+                        </button>
+                      </div>
+                      {units.length > 1 ? (
+                        <div className="flex items-center p-0.5 rounded-lg bg-surface-container-highest">
+                          {units.map((unit) => (
+                            <button
+                              onClick={() => changeUnit(item, unit)}
+                              aria-pressed={(item.unit || 'pack') === unit}
+                              className={`h-9 px-3 rounded-md text-label-md whitespace-nowrap transition-colors ${(item.unit || 'pack') === unit ? 'bg-surface-container-lowest text-primary font-bold shadow-sm' : 'text-on-surface-variant'}`}
+                              key={unit}
+                            >
+                              {unitLabel(unit)}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-label-md text-on-surface-variant">
+                          {unitLabel(item.unit)}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-body-sm text-on-surface-variant">
+                      سعر ال{unitLabel(item.unit)} {formatNumber(item.unit_price ?? item.price)} ₪
+                      {unitCost > 0 && ` · التكلفة ${formatNumber(unitCost)} ₪`} ·{' '}
+                      <b className={profit >= 0 ? 'text-secondary' : 'text-error'}>
+                        {profit >= 0 ? 'الربح' : 'الخسارة'} {formatNumber(Math.abs(profit))} ₪
+                      </b>
+                    </p>
+                    {itemBatches.length > 1 && (
+                      <label className="flex flex-col gap-1 text-label-md text-on-surface-variant">
+                        الدفعة
+                        <select
+                          className="w-full h-10 rounded-lg bg-surface-container-lowest text-body-sm text-on-surface"
+                          value={findBatch(item.id, item.batch_id) ? item.batch_id : ''}
+                          onChange={(e) => changeBatch(item, e.target.value || null)}
+                        >
+                          <option value="">تلقائي: الأقرب انتهاءً أولاً</option>
+                          {itemBatches.map((batch) => (
+                            <option value={batch.id} key={batch.id}>
+                              {[
+                                batch.batch_number || 'بدون رقم',
+                                `تنتهي ${formatExpiry(batch.expiry_date)}`,
+                                `${formatStock(batch.quantity)} علبة`,
+                                `${formatNumber(resolveUnitPrice({ ...item, batch_id: batch.id }))} ₪`,
+                              ].join(' · ')}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+                )
+              })}
+              <button
+                onClick={() => setAdjustOpen((v) => !v)}
+                aria-expanded={adjustOpen}
+                className="shrink-0 w-full min-h-[2.75rem] flex items-center justify-between gap-space-sm px-space-sm rounded-xl border border-outline-variant/60 text-label-md text-on-surface"
+              >
+                <span className="flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-[20px] text-primary">sell</span>
+                  خصم أو تغيير السعر النهائي
+                </span>
+                <span className="material-symbols-outlined text-[20px] text-on-surface-variant">
+                  {adjustOpen ? 'expand_less' : 'expand_more'}
+                </span>
+              </button>
+              {adjustOpen && (
+                <label className="shrink-0 flex flex-col gap-1 text-label-md text-on-surface">
+                  المبلغ الذي سيدفعه الزبون (₪)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    placeholder={formatNumber(subtotal)}
+                    className="w-full h-12 px-3 rounded-lg bg-surface-container-lowest text-body-lg text-primary font-bold"
+                    value={finalPrice}
+                    onChange={(e) => setFinalPrice(e.target.value)}
+                  />
+                  <span className="text-body-sm text-on-surface-variant">
+                    أقل من المجموع يُحسب خصماً، وأكثر منه يُحسب تقريباً. اتركه فارغاً لإبقاء السعر.
+                  </span>
+                </label>
+              )}
+            </div>
+            <div
+              className={`${cartOpen ? 'flex' : 'hidden'} lg:flex flex-col gap-1 shrink-0 px-margin pt-space-sm pb-space-md border-t border-outline-variant/40`}
+            >
+              {discount !== 0 && (
+                <>
+                  <div className="flex items-center justify-between text-label-md text-on-surface-variant">
+                    <span>المجموع</span>
+                    <span>{formatNumber(subtotal)} ₪</span>
+                  </div>
+                  <div
+                    className={`flex items-center justify-between text-label-md ${discount > 0 ? 'text-error' : 'text-secondary'}`}
+                  >
+                    <span>{discount > 0 ? 'الخصم' : 'التقريب (زيادة)'}</span>
+                    <span>
+                      {discount > 0 ? '−' : '+'} {formatNumber(Math.abs(discount))} ₪
+                    </span>
+                  </div>
+                </>
+              )}
+              <div className="flex items-center justify-between text-label-md">
+                <span className="text-on-surface-variant">
+                  {netProfit >= 0 ? 'ربح الفاتورة' : 'خسارة الفاتورة'}
+                </span>
+                <span className={`font-bold ${netProfit >= 0 ? 'text-secondary' : 'text-error'}`}>
+                  {formatNumber(Math.abs(netProfit))} ₪
+                </span>
+              </div>
+              <button
+                onClick={() => setConfirmOpen(true)}
+                className="mt-1 w-full min-h-[3.25rem] px-space-md rounded-xl bg-primary text-on-primary flex items-center justify-between gap-space-sm shadow-md active:scale-[0.99] transition-transform"
+              >
+                <span className="text-body-lg font-bold">إتمام البيع</span>
+                <span className="text-headline-sm font-bold">{formatNumber(total)} ₪</span>
+              </button>
+            </div>
+          </>
+        )}
+      </aside>
       <Modal
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
-        title="تأكيد إتمام البيع"
-        subtitle="راجع الإجمالي ثم أكّد إصدار الفاتورة"
+        title="تأكيد البيع"
+        subtitle={`فاتورة رقم ${invoiceNo}`}
         icon="point_of_sale"
         iconClass="bg-primary/10 text-primary"
         footer={
@@ -1222,53 +989,15 @@ export default function POS() {
           </>
         }
       >
-        <div className="flex flex-col gap-space-sm">
-          <div className="bg-surface-container-low rounded-xl p-space-sm flex flex-col gap-1.5">
-            <div className="flex items-center justify-between font-label-md text-label-md text-on-surface-variant">
-              <span>عدد الأصناف</span>
-              <span className="text-on-surface font-semibold">{itemCount}</span>
-            </div>
-            <div className="flex items-center justify-between font-label-md text-label-md text-on-surface-variant">
-              <span>
-                {discount > 0
-                  ? 'المجموع قبل الخصم'
-                  : roundUp > 0
-                    ? 'المجموع قبل التقريب'
-                    : 'المجموع الفرعي'}
-              </span>
-              <span className="text-on-surface font-semibold">{formatNumber(subtotal)} ₪</span>
-            </div>
-            {discount > 0 && (
-              <div className="flex items-center justify-between font-label-md text-label-md text-error">
-                <span>الخصم الممنوح</span>
-                <span className="font-bold">− {formatNumber(discount)} ₪</span>
-              </div>
-            )}
-            {roundUp > 0 && (
-              <div className="flex items-center justify-between font-label-md text-label-md text-secondary">
-                <span>تقريب السعر (زيادة)</span>
-                <span className="font-bold">+ {formatNumber(roundUp)} ₪</span>
-              </div>
-            )}
-            <div className="flex items-center justify-between font-label-md text-label-md text-on-surface-variant">
-              <span>
-                صافي ربح الفاتورة {discount > 0 ? 'بعد الخصم' : roundUp > 0 ? 'بعد التقريب' : ''}
-              </span>
-              <span className={`font-bold ${netProfit >= 0 ? 'text-secondary' : 'text-error'}`}>
-                {formatNumber(netProfit)} ₪
-              </span>
-            </div>
-            <div className="pt-1.5 mt-0.5 border-t border-outline-variant/40 flex items-center justify-between">
-              <span className="font-label-lg text-label-lg text-on-surface font-bold">
-                الإجمالي المطلوب
-              </span>
-              <span className="font-headline-sm text-headline-sm text-primary font-bold">
-                {formatNumber(total)} ₪
-              </span>
-            </div>
-          </div>
-          <span className="font-body-sm text-body-sm text-on-surface-variant">
-            سيتم تسجيل الفاتورة #{invoiceNo} في سجل المعاملات وسجل اليومية فور التأكيد.
+        <div className="flex flex-col items-center text-center gap-1 py-space-sm">
+          <span className="text-body-md text-on-surface-variant">المطلوب من الزبون</span>
+          <span className="text-[40px] leading-[56px] font-bold text-primary">
+            {formatNumber(total)} ₪
+          </span>
+          <span className="text-body-md text-on-surface-variant">
+            عدد القطع: {itemCount}
+            {discount > 0 && ` · بعد خصم ${formatNumber(discount)} ₪`}
+            {roundUp > 0 && ` · بعد تقريب ${formatNumber(roundUp)} ₪`}
           </span>
         </div>
       </Modal>
@@ -1278,14 +1007,14 @@ export default function POS() {
           setScanOpen(false)
           setManualCode('')
         }}
-        title="إدخال أو مسح الباركود"
-        subtitle="سيُضاف الدواء إلى الفاتورة فوراً بمجرد التعرّف عليه"
+        title="إضافة بالباركود"
+        subtitle="يُضاف الصنف إلى الفاتورة مباشرة"
         icon="barcode_scanner"
         iconClass="bg-primary/10 text-primary"
         footer={
           <button
             onClick={submitManualCode}
-            className="w-full bg-primary text-on-primary font-label-lg text-label-lg py-3 rounded-lg active:scale-[0.98] transition-transform shadow-sm flex items-center justify-center gap-1"
+            className="w-full h-12 bg-primary text-on-primary font-label-lg text-label-lg rounded-xl active:scale-[0.98] transition-transform shadow-sm flex items-center justify-center gap-1.5"
           >
             <span className="material-symbols-outlined text-[18px]">add_shopping_cart</span>
             <span>إضافة إلى الفاتورة</span>
@@ -1295,19 +1024,19 @@ export default function POS() {
         <form onSubmit={submitManualCode} className="flex flex-col gap-space-md">
           <div className="flex flex-col gap-1">
             <label className="font-label-sm text-label-sm text-on-surface-variant">
-              رمز الباركود المطبوع على العبوة
+              الرقم المطبوع تحت الباركود على العبوة
             </label>
             <input
               dir="ltr"
               autoFocus
               className="bg-surface-container-low text-on-surface px-3 h-12 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary font-body-lg text-body-lg text-center tracking-wider"
-              placeholder="628100293800..."
+              placeholder="6281002938001"
               inputMode="numeric"
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value.replace(/\s/g, ''))}
             />
             <span className="font-body-sm text-body-sm text-on-surface-variant">
-              عند المسح بماسح خارجي يُكتب الرمز مباشرة ثم Enter
+              إذا كان عندك ماسح باركود، امسح العبوة وسيُضاف الصنف وحده.
             </span>
           </div>
         </form>

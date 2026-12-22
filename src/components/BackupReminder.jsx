@@ -26,8 +26,8 @@ export default function BackupReminder() {
   }
 
   return (
-    <section className="bg-surface-container-lowest rounded-2xl p-space-md shadow-sm border border-surface-container/60 flex items-center justify-between gap-space-sm">
-      <div className="flex items-center gap-space-sm min-w-0">
+    <section className="bg-surface-container-lowest rounded-2xl p-space-md shadow-sm border border-surface-container/60 flex flex-wrap items-center justify-between gap-space-sm">
+      <div className="flex-1 min-w-[14rem] flex items-start gap-space-sm">
         <span className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
           <span className="material-symbols-outlined text-[22px]">save</span>
         </span>
@@ -42,7 +42,7 @@ export default function BackupReminder() {
       </div>
       <button
         onClick={save}
-        className="px-3 py-1.5 rounded-xl bg-primary text-on-primary font-label-md text-label-md font-semibold active:scale-95 transition-all shrink-0"
+        className="h-11 px-space-md rounded-xl bg-primary text-on-primary text-label-lg active:scale-95 transition-all shrink-0"
       >
         {status.needsPermission ? 'السماح' : 'حفظ نسخة'}
       </button>

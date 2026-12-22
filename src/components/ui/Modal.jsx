@@ -43,15 +43,15 @@ export default function Modal({
           onClick={onClose}
         />
         <div className="relative w-full sm:max-w-lg bg-surface-container-lowest rounded-t-2xl sm:rounded-2xl shadow-xl max-h-[92dvh] flex flex-col overflow-hidden animate-slideUp">
-          <div className="flex items-center justify-between p-space-md bg-surface-container-low shrink-0">
-            <div className="flex items-center gap-space-xs">
-              <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${iconClass}`}>
+          <div className="flex items-center justify-between gap-space-sm p-space-md bg-surface-container-low shrink-0">
+            <div className="flex items-center gap-space-sm min-w-0">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${iconClass}`}
+              >
                 <span className="material-symbols-outlined text-[20px]">{icon}</span>
               </div>
-              <div className="flex flex-col">
-                <span className="font-label-lg text-label-lg font-bold text-on-surface">
-                  {title}
-                </span>
+              <div className="flex flex-col min-w-0">
+                <span className="text-body-lg font-bold text-on-surface break-words">{title}</span>
                 {subtitle && (
                   <span className="font-label-sm text-label-sm text-on-surface-variant">
                     {subtitle}
@@ -62,14 +62,14 @@ export default function Modal({
             <button
               onClick={onClose}
               aria-label="إغلاق"
-              className="w-9 h-9 rounded-full bg-surface-container-high flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors"
+              className="shrink-0 w-10 h-10 rounded-full bg-surface-container-high flex items-center justify-center text-on-surface hover:bg-surface-variant transition-colors"
             >
               <span className="material-symbols-outlined text-[20px]">close</span>
             </button>
           </div>
           <div className="flex flex-col p-space-md gap-space-md overflow-y-auto">{children}</div>
           {footer && (
-            <div className="flex items-center gap-space-sm p-space-md bg-surface-container-low shrink-0">
+            <div className="flex items-center gap-space-sm p-space-md pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:pb-4 bg-surface-container-lowest border-t border-outline-variant/40 shrink-0">
               {footer}
             </div>
           )}

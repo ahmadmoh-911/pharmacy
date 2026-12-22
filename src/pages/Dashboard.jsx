@@ -7,8 +7,8 @@ import { useToast } from '../components/ui/Toast'
 import { db } from '../db'
 import { useCurrentUser } from '../hooks/useCurrentUser'
 import { REPORTS_NAV, paymentLabel } from '../lib/constants'
-import { formatNumber } from '../lib/format'
-import { categoryIcon, getProductsWithStock } from '../lib/stock'
+import { formatExpiry, formatNumber, isExpired } from '../lib/format'
+import { getProductsWithStock } from '../lib/stock'
 import {
   availableUnits,
   distributeDiscount,
@@ -114,7 +114,7 @@ export default function Dashboard() {
     },
     {
       n: 1,
-      label: 'قبل يوم',
+      label: 'أمس',
     },
     {
       n: 2,
@@ -351,26 +351,6 @@ export default function Dashboard() {
       )
 
       const prevRevenue = yesterdaySales.reduce((sum, s) => sum + Number(s.total || 0), 0)
-      const prevCount = yesterdaySales.length
-
-      const prevProfit = yesterdaySales.reduce((sum, s) => {
-        for (const item of s.items || []) {
-          sum += lineProfit(item, productsById[item.product_id])
-        }
-
-        return sum
-      }, 0)
-
-      const weekStart = new Date(todayStart)
-      weekStart.setDate(todayStart.getDate() - 7)
-
-      const weekSales = sales.filter(
-        (s) => new Date(s.created_at) >= weekStart && new Date(s.created_at) < todayStart,
-      )
-
-      const avgDailyRevenue =
-        weekSales.length > 0 ? weekSales.reduce((sum, s) => sum + Number(s.total || 0), 0) / 7 : 0
-
       const lowStock = products
         .filter((p) => p.stock <= (p.low_stock_threshold ?? 2))
         .sort((a, b) => a.stock - b.stock)
@@ -378,7 +358,6 @@ export default function Dashboard() {
       const expiring = batches
         .filter((b) => (new Date(b.expiry_date) - new Date()) / 86400000 <= 90)
         .sort((a, b) => new Date(a.expiry_date) - new Date(b.expiry_date))
-        .slice(0, 6)
 
       const recentSales = [...allSales]
         .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
@@ -410,16 +389,12 @@ export default function Dashboard() {
         todayProfit,
         invoiceCount,
         prevRevenue,
-        prevCount,
-        prevProfit,
-        avgDailyRevenue,
         lowStock,
         expiring,
         expiringProducts,
         recentSales,
         topProducts,
         products,
-        totalProducts: products.length,
         sales: allSales,
         todayStart: new Date(todayStart),
       }
@@ -497,11 +472,6 @@ export default function Dashboard() {
     [invoice, editing, editItems, editGross, editDiscount, _40],
   )
 
-  const alertCount = useMemo(
-    () => (data?.expiring.length || 0) + (data?.lowStock.length || 0),
-    [data],
-  )
-
   const dayReport = useMemo(() => {
     if (daysAgo === null || !data?.sales) {
       return null
@@ -554,353 +524,149 @@ export default function Dashboard() {
     )
   }
 
-  const expiringNames = Array.from(
-    new Set(
-      data.expiring
-        .map((b) => {
-          return data.expiringProducts?.[b.product_id]?.name
-        })
-        .filter(Boolean),
-    ),
-  )
+  const batchRow = (b) => ({
+    key: b.id,
+    name: data.expiringProducts[b.product_id]?.name || 'صنف محذوف',
+    detail: `${formatNumber(b.quantity)} علبة · ${formatExpiry(b.expiry_date)}`,
+  })
 
-  const lowStockNames = data.lowStock.map((p) => p.name)
-
-  const expiringText = data.expiring.map((b) => {
-    const product = data.expiringProducts[b.product_id]
-    return `${product?.name || 'صنف'} (${formatNumber(b.quantity)} عبوة) — ${b.batch_number}`
-  }).join(`
-`)
-
-  const lowStockText = data.lowStock
-    .slice(0, 6)
-    .map((p) => `${p.name} (${formatNumber(p.stock)} علبة)`).join(`
-`)
-
-  const percentChange = (current, previous) =>
-    previous > 0 ? ((current - previous) / previous) * 100 : current > 0 ? 100 : 0
-
-  const revenueChange = percentChange(data.todayRevenue, data.prevRevenue)
-  const profitChange = percentChange(data.todayProfit, data.prevProfit)
-  const formatPercent = (value) => `${value >= 0 ? '+' : ''}${Math.round(value)}%`
-
-  const revenueBar =
-    data.avgDailyRevenue > 0
-      ? Math.min(100, (data.todayRevenue / data.avgDailyRevenue) * 100)
-      : data.todayRevenue > 0
-        ? 6
-        : 0
-
-  const invoiceBar =
-    data.prevCount > 0
-      ? Math.min(100, (data.invoiceCount / data.prevCount) * 100)
-      : data.invoiceCount > 0
-        ? Math.min(100, Math.max(6, data.invoiceCount * 10))
-        : 0
-
-  const profitBar =
-    data.todayRevenue > 0
-      ? Math.min(100, Math.max(4, (data.todayProfit / data.todayRevenue) * 100))
-      : 0
-
-  const showPreview = (title, body) =>
-    setPreview({
-      title,
-      body,
-    })
+  const alerts = [
+    {
+      title: 'أدوية منتهية الصلاحية',
+      icon: 'event_busy',
+      cls: 'bg-error-container text-on-error-container',
+      rows: data.expiring.filter((b) => isExpired(b.expiry_date)).map(batchRow),
+    },
+    {
+      title: 'تنتهي خلال 90 يوماً',
+      icon: 'schedule',
+      cls: 'bg-amber-100 text-amber-800',
+      rows: data.expiring.filter((b) => !isExpired(b.expiry_date)).map(batchRow),
+    },
+    {
+      title: 'أصناف ناقصة أو قاربت على النفاد',
+      icon: 'inventory_2',
+      cls: 'bg-error-container text-on-error-container',
+      rows: data.lowStock.map((p) => ({
+        key: p.id,
+        name: p.name,
+        detail: p.stock > 0 ? `باقي ${formatNumber(p.stock)} علبة` : 'نفد',
+      })),
+    },
+  ].filter((alert) => alert.rows.length > 0)
 
   return (
-    <div className="flex flex-col gap-space-md p-space-md">
-      <section className="flex items-center justify-between bg-surface-container-lowest p-space-md rounded-2xl shadow-sm hover:shadow-md transition-all duration-300 border border-surface-container/60">
-        <div className="flex items-center gap-space-sm min-w-0">
-          <div className="relative w-12 h-12 rounded-2xl overflow-hidden bg-primary-container/20 flex-shrink-0 shadow-sm flex items-center justify-center text-primary">
-            <span className="material-symbols-outlined text-[26px] text-primary">person</span>
-          </div>
-          <div className="flex flex-col min-w-0">
-            <span className="font-headline-sm text-headline-sm text-on-surface font-bold truncate">
-              {fullName ? `مرحباً، ${fullName}` : 'مرحباً'} 👋
-            </span>
-            <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
-              {formatDay(new Date())}
-            </span>
-          </div>
-        </div>
-      </section>
+    <div className="flex flex-col gap-space-lg p-space-md">
+      <p className="text-body-lg text-on-surface-variant -mb-space-sm">
+        {fullName ? `مرحباً ${fullName} · ` : ''}
+        {formatDay(new Date())}
+      </p>
       <BackupReminder />
-      <section className="flex flex-col gap-space-sm">
-        <div className="flex items-center justify-between px-space-xs">
-          <div className="flex items-center gap-space-xs">
-            <span className="material-symbols-outlined text-primary text-[20px]">warning</span>
-            <h2 className="font-headline-sm text-headline-sm text-on-surface font-bold">
-              تنبيهات حرجة
-            </h2>
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-space-sm" aria-label="إجراءات سريعة">
+        {[
+          { label: 'فاتورة بيع', icon: 'point_of_sale', path: '/pos', main: true },
+          { label: 'مسح باركود', icon: 'barcode_scanner', path: '/pos', state: { autoScan: true } },
+          { label: 'إضافة صنف', icon: 'add_box', path: '/inventory', state: { add: true } },
+          { label: REPORTS_NAV.label, icon: REPORTS_NAV.icon, path: REPORTS_NAV.path },
+        ].map((action) => (
+          <button
+            onClick={() => navigate(action.path, { state: action.state })}
+            className={`min-h-[4rem] px-space-sm py-space-xs rounded-2xl shadow-sm flex items-center gap-space-sm text-right active:scale-[0.98] transition-transform ${action.main ? 'bg-primary text-on-primary' : 'bg-surface-container-lowest text-on-surface'}`}
+            key={action.label}
+          >
+            <span
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${action.main ? 'bg-on-primary/15' : 'bg-primary/10 text-primary'}`}
+            >
+              <span className="material-symbols-outlined text-[24px]">{action.icon}</span>
+            </span>
+            <span className="text-label-lg min-w-0">{action.label}</span>
+          </button>
+        ))}
+      </section>
+      <section className="bg-surface-container-lowest rounded-2xl shadow-sm p-space-md flex flex-col gap-space-md">
+        <div className="flex flex-wrap items-end justify-between gap-space-xs">
+          <div>
+            <h2 className="text-body-md text-on-surface-variant">مبيعات اليوم</h2>
+            <p className="text-[34px] leading-[48px] font-bold text-primary">
+              {formatNumber(data.todayRevenue)} ₪
+            </p>
           </div>
-          <span className="bg-error-container text-on-error-container font-label-sm text-label-sm px-2.5 py-0.5 rounded-full font-bold shadow-xs">
-            {alertCount} إجراءات عاجلة
-          </span>
+          <button
+            onClick={() => setDaysAgo(0)}
+            className="h-11 px-space-md rounded-xl bg-primary/10 text-primary text-label-lg flex items-center gap-1.5 active:scale-95 transition-transform"
+          >
+            <span className="material-symbols-outlined text-[20px]">calendar_month</span>
+            سجل الأيام
+          </button>
         </div>
-        {data.expiring.length > 0 && (
-          <div className="relative overflow-hidden bg-surface-container-lowest rounded-2xl p-space-md shadow-sm border border-surface-container/60 hover:shadow-md transition-all duration-300 flex flex-col gap-space-sm">
-            <div className="absolute top-0 right-0 w-1.5 h-full bg-tertiary-container" />
-            <div className="flex items-start justify-between gap-space-sm">
-              <div className="flex items-start gap-space-sm min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-surface-container-high flex items-center justify-center flex-shrink-0 text-tertiary shadow-xs">
-                  <span className="material-symbols-outlined text-[24px]">event_busy</span>
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="font-label-lg text-label-lg text-on-surface font-bold">
-                    {data.expiring.find((b) => new Date(b.expiry_date) < new Date())
-                      ? 'أدوية تجاوزت تاريخ الصلاحية'
-                      : 'أدوية أوشكت صلاحيتها على الانتهاء'}
-                  </span>
-                  <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
-                    {expiringNames.slice(0, 2).join('، ') || 'دفعات'} تنتهي خلال 90 يوماً
-                  </span>
-                </div>
-              </div>
-              <button
-                onClick={() => showPreview('صلاحيات الأدوية (90 يوماً)', expiringText)}
-                className="px-3 py-1.5 rounded-xl bg-surface-container text-tertiary font-label-md text-label-md font-semibold hover:bg-surface-variant active:scale-95 transition-all flex items-center gap-1 flex-shrink-0 shadow-xs"
-              >
-                <span>معاينة</span>
-                <span className="material-symbols-outlined text-[16px]">chevron_left</span>
-              </button>
+        <dl className="grid grid-cols-3 gap-space-xs">
+          {[
+            {
+              label: data.todayProfit >= 0 ? 'ربح اليوم' : 'خسارة اليوم',
+              value: `${formatNumber(Math.abs(data.todayProfit))} ₪`,
+              cls: data.todayProfit >= 0 ? 'text-secondary' : 'text-error',
+            },
+            { label: 'فواتير اليوم', value: data.invoiceCount, cls: 'text-on-surface' },
+            {
+              label: 'مبيعات أمس',
+              value: `${formatNumber(data.prevRevenue)} ₪`,
+              cls: 'text-on-surface',
+            },
+          ].map((item) => (
+            <div
+              className="flex flex-col p-space-sm rounded-xl bg-surface-container-low min-w-0"
+              key={item.label}
+            >
+              <dt className="text-body-sm text-on-surface-variant">{item.label}</dt>
+              <dd className={`text-body-lg font-bold break-words ${item.cls}`}>{item.value}</dd>
             </div>
-          </div>
-        )}
-        {data.lowStock.length > 0 && (
-          <div className="relative overflow-hidden bg-surface-container-lowest rounded-2xl p-space-md shadow-sm border border-surface-container/60 hover:shadow-md transition-all duration-300 flex flex-col gap-space-sm">
-            <div className="absolute top-0 right-0 w-1.5 h-full bg-error" />
-            <div className="flex items-start justify-between gap-space-sm">
-              <div className="flex items-start gap-space-sm min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-surface-container-high flex items-center justify-center flex-shrink-0 text-error shadow-xs">
-                  <span className="material-symbols-outlined text-[24px]">priority_high</span>
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="font-label-lg text-label-lg text-on-surface font-bold">
-                    {data.lowStock.length} أصناف قاربت على النفاد
-                  </span>
-                  <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
-                    {lowStockNames.slice(0, 2).join('، ') || ''} بحاجة لتوريد عاجل
-                  </span>
-                </div>
-              </div>
-              <button
-                onClick={() => showPreview('أصناف المخزون المنخفض', lowStockText)}
-                className="px-3 py-1.5 rounded-xl bg-surface-container text-error font-label-md text-label-md font-semibold hover:bg-surface-variant active:scale-95 transition-all flex items-center gap-1 flex-shrink-0 shadow-xs"
-              >
-                <span>معاينة</span>
-                <span className="material-symbols-outlined text-[16px]">chevron_left</span>
-              </button>
-            </div>
-          </div>
-        )}
-        {alertCount === 0 && (
-          <div className="bg-surface-container-lowest rounded-2xl p-space-md shadow-sm border border-surface-container/60 flex items-center gap-space-sm">
-            <span className="w-10 h-10 rounded-xl bg-secondary-container/40 flex items-center justify-center text-secondary">
+          ))}
+        </dl>
+      </section>
+      <section className="flex flex-col gap-space-sm">
+        <h2 className="text-headline-sm font-bold text-on-surface">يحتاج انتباهك</h2>
+        {alerts.length === 0 ? (
+          <div className="bg-surface-container-lowest rounded-2xl p-space-md shadow-sm flex items-center gap-space-sm">
+            <span className="w-10 h-10 rounded-xl bg-secondary/15 flex items-center justify-center text-secondary shrink-0">
               <span className="material-symbols-outlined text-[22px]">verified</span>
             </span>
-            <div className="flex flex-col min-w-0">
-              <span className="font-label-lg text-label-lg font-bold text-on-surface">
-                لا توجد تنبيهات عاجلة
-              </span>
-              <span className="font-body-sm text-body-sm text-on-surface-variant">
-                المخزون والصلاحيات ضمن الحدود الآمنة.
-              </span>
-            </div>
+            <span className="text-body-md text-on-surface-variant">
+              لا يوجد صنف ناقص أو قريب من انتهاء الصلاحية.
+            </span>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-space-sm">
+            {alerts.map((alert) => (
+              <button
+                onClick={() => setPreview(alert)}
+                className="bg-surface-container-lowest rounded-2xl p-space-sm shadow-sm flex items-center gap-space-sm text-right hover:bg-surface-container-low transition-colors"
+                key={alert.title}
+              >
+                <span
+                  className={`min-w-[2.75rem] h-11 px-1 rounded-xl flex items-center justify-center text-headline-sm font-bold shrink-0 ${alert.cls}`}
+                >
+                  {alert.rows.length}
+                </span>
+                <span className="flex flex-col min-w-0 flex-1">
+                  <span className="text-label-lg text-on-surface">{alert.title}</span>
+                  <span className="text-body-sm text-on-surface-variant line-clamp-2">
+                    {Array.from(new Set(alert.rows.map((row) => row.name)))
+                      .slice(0, 3)
+                      .join('، ')}
+                  </span>
+                </span>
+                <span className="material-symbols-outlined text-[20px] text-outline shrink-0">
+                  chevron_left
+                </span>
+              </button>
+            ))}
           </div>
         )}
-      </section>
-      <section className="flex flex-col gap-space-sm">
-        <div className="flex items-center justify-between px-space-xs">
-          <h2 className="font-headline-sm text-headline-sm text-on-surface font-bold">
-            مؤشرات الأداء الحيوية
-          </h2>
-          <span className="font-label-sm text-label-sm text-on-surface-variant">
-            تحديث فوري تلقائي
-          </span>
-        </div>
-        <div className="grid grid-cols-2 gap-space-sm">
-          <div
-            onClick={() => setDaysAgo(0)}
-            title="اضغط لاستعراض مبيعات أي يوم سابق"
-            className="cursor-pointer bg-surface-container-lowest p-space-md rounded-2xl shadow-sm hover:shadow-md transition-all duration-300 border border-surface-container/60 flex flex-col justify-between active:scale-[0.99]"
-          >
-            <div className="flex items-center justify-between mb-2">
-              <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-                <span className="material-symbols-outlined text-[20px]">payments</span>
-              </span>
-              <div
-                title={
-                  data.prevRevenue > 0
-                    ? `أمس: ${formatNumber(data.prevRevenue)} ₪ — هذا البار يعكس المبيعات الفعلية مقابل متوسط الأيام السابقة`
-                    : 'قارن مع أمس أولاً — إن سجّلت مبيعات اليوم يبدو البار من البيانات الحقيقية'
-                }
-                className="flex items-center gap-0.5 text-secondary font-label-sm text-label-sm font-bold bg-secondary-container/40 px-2 py-0.5 rounded-full"
-              >
-                <span className="material-symbols-outlined text-[14px]">
-                  {revenueChange >= 0 ? 'trending_up' : 'trending_down'}
-                </span>
-                <span dir="ltr">{formatPercent(revenueChange)}</span>
-              </div>
-            </div>
-            <div>
-              <span className="font-body-sm text-body-sm text-on-surface-variant block">
-                مبيعات اليوم الإجمالية
-              </span>
-              <div className="flex items-baseline gap-1 mt-0.5">
-                <span className="font-headline-lg-mobile text-headline-lg-mobile text-on-surface font-bold">
-                  {formatNumber(data.todayRevenue)}
-                </span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant font-medium">
-                  ₪
-                </span>
-              </div>
-            </div>
-            <div
-              className="w-full bg-surface-container-high h-1.5 rounded-full mt-3 overflow-hidden"
-              title={`مبيعات اليوم ${Math.round(revenueBar)}% من متوسط الأيام السبعة الماضية`}
-            >
-              <div
-                className="bg-primary h-full rounded-full transition-all duration-700"
-                style={{
-                  width: `${Math.max(0, Math.min(100, revenueBar || 0))}%`,
-                }}
-              />
-            </div>
-          </div>
-          <div
-            onClick={() => setDaysAgo(0)}
-            title="اضغط لاستعراض فواتير أي يوم سابق"
-            className="cursor-pointer bg-surface-container-lowest p-space-md rounded-2xl shadow-sm hover:shadow-md transition-all duration-300 border border-surface-container/60 flex flex-col justify-between active:scale-[0.99]"
-          >
-            <div className="flex items-center justify-between mb-2">
-              <span className="w-9 h-9 rounded-xl bg-tertiary-fixed text-on-tertiary-fixed-variant flex items-center justify-center">
-                <span className="material-symbols-outlined text-[20px]">receipt</span>
-              </span>
-              <span
-                title={
-                  data.prevCount > 0
-                    ? `أمس: ${data.prevCount} فاتورة`
-                    : 'لا يوجد سجل للفواتير بأمس — النسبة تُحسب عند وجود مقارن'
-                }
-                className="font-label-sm text-label-sm text-tertiary font-semibold bg-tertiary-fixed/50 px-2 py-0.5 rounded-full"
-              >
-                {data.prevCount > 0
-                  ? `${Math.round((data.invoiceCount / data.prevCount) * 100)}% من أمس`
-                  : 'اليوم'}
-              </span>
-            </div>
-            <div>
-              <span className="font-body-sm text-body-sm text-on-surface-variant block">
-                فواتير البيع
-              </span>
-              <div className="flex items-baseline gap-1 mt-0.5">
-                <span className="font-headline-lg-mobile text-headline-lg-mobile text-on-surface font-bold">
-                  {data.invoiceCount}
-                </span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant font-medium">
-                  فاتورة
-                </span>
-              </div>
-            </div>
-            <div
-              className="w-full bg-surface-container-high h-1.5 rounded-full mt-3 overflow-hidden"
-              title={`فواتير اليوم ${Math.round(invoiceBar)}% من فواتير الأمس`}
-            >
-              <div
-                className="bg-tertiary h-full rounded-full transition-all duration-700"
-                style={{
-                  width: `${Math.max(0, Math.min(100, invoiceBar || 0))}%`,
-                }}
-              />
-            </div>
-          </div>
-          <div
-            onClick={() => setDaysAgo(0)}
-            title="اضغط لاستعراض ربح أي يوم سابق"
-            className="cursor-pointer bg-surface-container-lowest p-space-md rounded-2xl shadow-sm hover:shadow-md transition-all duration-300 border border-surface-container/60 flex flex-col justify-between active:scale-[0.99]"
-          >
-            <div className="flex items-center justify-between mb-2">
-              <span className="w-9 h-9 rounded-xl bg-secondary-container/40 text-secondary flex items-center justify-center">
-                <span className="material-symbols-outlined text-[20px]">savings</span>
-              </span>
-              <div
-                title={
-                  data.prevProfit > 0
-                    ? `ربح أمس: ${formatNumber(data.prevProfit)} ₪`
-                    : 'لا يوجد ربح محسوب بالأمس للقياس'
-                }
-                className="flex items-center gap-0.5 text-secondary font-label-sm text-label-sm font-bold bg-secondary-container/40 px-2 py-0.5 rounded-full"
-              >
-                <span className="material-symbols-outlined text-[14px]">
-                  {profitChange >= 0 ? 'trending_up' : 'trending_down'}
-                </span>
-                <span dir="ltr">{formatPercent(profitChange)}</span>
-              </div>
-            </div>
-            <div>
-              <span className="font-body-sm text-body-sm text-on-surface-variant block">
-                صافي الربح اليوم
-              </span>
-              <div className="flex items-baseline gap-1 mt-0.5">
-                <span className="font-headline-lg-mobile text-headline-lg-mobile text-on-surface font-bold">
-                  {formatNumber(data.todayProfit)}
-                </span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant font-medium">
-                  ₪
-                </span>
-              </div>
-            </div>
-            <div
-              className="w-full bg-surface-container-high h-1.5 rounded-full mt-3 overflow-hidden"
-              title={`هامش الربح الحقيقي اليوم: ${Math.round(profitBar)}% من إيرادات اليوم`}
-            >
-              <div
-                className="bg-secondary h-full rounded-full transition-all duration-700"
-                style={{
-                  width: `${Math.max(0, Math.min(100, profitBar || 0))}%`,
-                }}
-              />
-            </div>
-          </div>
-          <div className="bg-surface-container-lowest p-space-md rounded-2xl shadow-sm hover:shadow-md transition-all duration-300 border border-surface-container/60 flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-2">
-              <span className="w-9 h-9 rounded-xl bg-error-container/50 text-on-error-container flex items-center justify-center">
-                <span className="material-symbols-outlined text-[20px]">inventory_2</span>
-              </span>
-              <span className="font-label-sm text-label-sm text-error font-semibold bg-error-container/50 px-2 py-0.5 rounded-full">
-                عاجل
-              </span>
-            </div>
-            <div>
-              <span className="font-body-sm text-body-sm text-on-surface-variant block">
-                تنبيهات المخزون
-              </span>
-              <div className="flex items-baseline gap-1 mt-0.5">
-                <span className="font-headline-lg-mobile text-headline-lg-mobile text-on-surface font-bold">
-                  {alertCount}
-                </span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant font-medium">
-                  صنف
-                </span>
-              </div>
-            </div>
-            <div className="w-full bg-surface-container-high h-1.5 rounded-full mt-3 overflow-hidden">
-              <div
-                className="bg-error h-full rounded-full"
-                style={{
-                  width: `${Math.min(95, Math.max(12, alertCount * 18))}%`,
-                }}
-              />
-            </div>
-          </div>
-        </div>
       </section>
       <Modal
         open={daysAgo !== null}
         onClose={() => setDaysAgo(null)}
-        title="استعراض أيام المبيعات"
+        title="سجل المبيعات"
         subtitle={dayReport ? formatDay(dayReport.start) : ''}
         icon="event"
         iconClass="bg-primary/10 text-primary"
@@ -917,7 +683,7 @@ export default function Dashboard() {
           {dayOptions.map((option) => (
             <button
               onClick={() => setDaysAgo(option.n)}
-              className={`shrink-0 px-3 py-1.5 rounded-full font-label-sm text-label-sm font-semibold transition-all ${daysAgo === option.n ? 'bg-primary text-on-primary shadow-xs' : 'bg-surface-container-high text-on-surface-variant active:scale-95'}`}
+              className={`shrink-0 px-4 h-10 rounded-full text-label-md font-semibold transition-all ${daysAgo === option.n ? 'bg-primary text-on-primary shadow-xs' : 'bg-surface-container-high text-on-surface-variant active:scale-95'}`}
               key={option.n}
             >
               {option.label}
@@ -929,9 +695,9 @@ export default function Dashboard() {
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setDaysAgo((n) => n + 1)}
-                className="h-9 px-3 rounded-lg bg-surface-container-high text-on-surface font-label-sm text-label-sm font-medium flex items-center gap-1 active:scale-95 transition-transform"
+                className="h-11 px-3 rounded-lg bg-surface-container-high text-on-surface text-label-md flex items-center gap-1 shrink-0 active:scale-95 transition-transform"
               >
-                <span className="material-symbols-outlined text-[16px]">chevron_right</span>يوم أقدم
+                <span className="material-symbols-outlined text-[16px]">chevron_right</span>السابق
               </button>
               <div className="flex-1 text-center font-label-md text-label-md text-on-surface font-bold">
                 {formatDay(dayReport.start)}
@@ -939,9 +705,9 @@ export default function Dashboard() {
               <button
                 onClick={() => setDaysAgo((n) => (n > 0 ? n - 1 : 0))}
                 disabled={daysAgo === 0}
-                className="h-9 px-3 rounded-lg bg-surface-container-high text-on-surface font-label-sm text-label-sm font-medium flex items-center gap-1 active:scale-95 transition-transform disabled:opacity-40"
+                className="h-11 px-3 rounded-lg bg-surface-container-high text-on-surface text-label-md flex items-center gap-1 shrink-0 active:scale-95 transition-transform disabled:opacity-40"
               >
-                أحدث<span className="material-symbols-outlined text-[16px]">chevron_left</span>
+                التالي<span className="material-symbols-outlined text-[16px]">chevron_left</span>
               </button>
             </div>
             <div className="grid grid-cols-3 gap-2">
@@ -978,7 +744,7 @@ export default function Dashboard() {
                 </span>
               </div>
             ) : (
-              <div className="flex flex-col gap-1.5 max-h-64 overflow-y-auto">
+              <div className="flex flex-col gap-1.5">
                 {dayReport.dSales.map((sale) => {
                   return (
                     <button
@@ -995,7 +761,7 @@ export default function Dashboard() {
                             فاتورة {invoiceLabel(sale)}
                           </span>
                           <span className="font-label-sm text-label-sm text-on-surface-variant">
-                            {formatTime(sale.created_at)} • {sale.items?.length || 0} صنف
+                            {formatTime(sale.created_at)} · عدد الأصناف: {sale.items?.length || 0}
                             {isReturned(sale) && <b className="text-error"> • مرتجعة</b>}
                           </span>
                         </div>
@@ -1011,208 +777,111 @@ export default function Dashboard() {
           </>
         )}
       </Modal>
-      <section className="flex flex-col gap-space-sm">
-        <h2 className="font-headline-sm text-headline-sm text-on-surface font-bold px-space-xs">
-          الإجراءات السريعة
-        </h2>
-        <div className="grid grid-cols-4 gap-space-xs">
-          <button
-            onClick={() => navigate('/pos')}
-            className="flex flex-col items-center justify-center p-space-sm bg-primary text-on-primary rounded-2xl shadow-sm hover:shadow-md hover:bg-primary-container transition-all duration-200 active:scale-95 gap-1.5 min-h-[88px]"
-          >
-            <div className="w-11 h-11 rounded-2xl bg-on-primary/15 flex items-center justify-center shadow-xs">
-              <span className="material-symbols-outlined text-[22px]">point_of_sale</span>
-            </div>
-            <span className="font-label-sm text-label-sm font-semibold text-center leading-tight">
-              فاتورة بيع
-            </span>
-          </button>
-          <button
-            onClick={() =>
-              navigate('/pos', {
-                state: {
-                  autoScan: true,
-                },
-              })
-            }
-            className="flex flex-col items-center justify-center p-space-sm bg-surface-container-lowest text-on-surface rounded-2xl shadow-sm border border-surface-container/60 hover:shadow-md hover:bg-surface-container transition-all duration-200 active:scale-95 gap-1.5 min-h-[88px]"
-          >
-            <div className="w-11 h-11 rounded-2xl bg-tertiary/10 text-tertiary flex items-center justify-center">
-              <span className="material-symbols-outlined text-[22px]">barcode_scanner</span>
-            </div>
-            <span className="font-label-sm text-label-sm font-semibold text-center leading-tight">
-              مسح باركود
-            </span>
-          </button>
-          <button
-            onClick={() =>
-              navigate('/inventory', {
-                state: {
-                  add: true,
-                },
-              })
-            }
-            className="flex flex-col items-center justify-center p-space-sm bg-surface-container-lowest text-on-surface rounded-2xl shadow-sm border border-surface-container/60 hover:shadow-md hover:bg-surface-container transition-all duration-200 active:scale-95 gap-1.5 min-h-[88px]"
-          >
-            <div className="w-11 h-11 rounded-2xl bg-secondary/15 text-secondary flex items-center justify-center">
-              <span className="material-symbols-outlined text-[22px]">add_box</span>
-            </div>
-            <span className="font-label-sm text-label-sm font-semibold text-center leading-tight">
-              إضافة صنف
-            </span>
-          </button>
-          <button
-            onClick={() => navigate(REPORTS_NAV.path)}
-            className="flex flex-col items-center justify-center p-space-sm bg-surface-container-lowest text-on-surface rounded-2xl shadow-sm border border-surface-container/60 hover:shadow-md hover:bg-surface-container transition-all duration-200 active:scale-95 gap-1.5 min-h-[88px]"
-          >
-            <div className="w-11 h-11 rounded-2xl bg-tertiary/10 text-tertiary flex items-center justify-center">
-              <span className="material-symbols-outlined text-[22px]">{REPORTS_NAV.icon}</span>
-            </div>
-            <span className="font-label-sm text-label-sm font-semibold text-center leading-tight">
-              التقارير
-            </span>
-          </button>
-        </div>
-      </section>
-      <section className="flex flex-col gap-space-sm">
-        <div className="flex items-center justify-between px-space-xs">
-          <div className="flex items-center gap-space-xs">
-            <span className="material-symbols-outlined text-primary text-[20px]">history</span>
-            <h2 className="font-headline-sm text-headline-sm text-on-surface font-bold">
-              أحدث العمليات والفواتير
-            </h2>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-space-lg items-start">
+        <section className="flex flex-col gap-space-sm min-w-0">
+          <div className="flex items-center justify-between gap-space-sm">
+            <h2 className="text-headline-sm font-bold text-on-surface">آخر الفواتير</h2>
+            <button
+              onClick={() => setDaysAgo(0)}
+              className="h-10 px-space-sm text-label-lg text-primary shrink-0"
+            >
+              عرض الكل
+            </button>
           </div>
-          <button
-            onClick={() => setDaysAgo(0)}
-            className="font-label-md text-label-md text-primary font-semibold hover:underline"
-          >
-            عرض الكل
-          </button>
-        </div>
-        {data.recentSales.length === 0 ? (
-          <div className="bg-surface-container-lowest rounded-2xl shadow-sm border border-surface-container/50 p-space-md flex items-center gap-space-sm">
-            <span className="material-symbols-outlined text-[34px] text-outline">receipt_long</span>
-            <p className="font-body-sm text-body-sm text-on-surface-variant">
-              لا توجد مبيعات مسجلة بعد — ابدأ من نقطة البيع.
-            </p>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-space-xs">
-            {data.recentSales.map((sale) => {
-              return (
-                <div
+          {data.recentSales.length === 0 ? (
+            <div className="bg-surface-container-lowest rounded-2xl shadow-sm p-space-md flex items-center gap-space-sm">
+              <span className="material-symbols-outlined text-[32px] text-outline shrink-0">
+                receipt_long
+              </span>
+              <p className="text-body-md text-on-surface-variant">
+                لا توجد فواتير بعد. اضغط «فاتورة بيع» لتسجيل أول عملية.
+              </p>
+            </div>
+          ) : (
+            <div className="bg-surface-container-lowest rounded-2xl shadow-sm divide-y divide-outline-variant/40 overflow-hidden">
+              {data.recentSales.map((sale) => (
+                <button
                   onClick={() => openInvoice(sale)}
-                  className="flex items-center justify-between p-space-md bg-surface-container-lowest rounded-2xl shadow-sm border border-surface-container/50 hover:shadow-md hover:bg-surface-container/40 transition-all duration-200 cursor-pointer"
+                  className="w-full flex items-center justify-between gap-space-sm px-space-md py-space-sm text-right hover:bg-surface-container-low transition-colors"
                   key={sale.id}
                 >
-                  <div className="flex items-center gap-space-sm min-w-0">
-                    <div className="w-10 h-10 rounded-2xl bg-secondary-container/40 text-on-secondary-container flex items-center justify-center flex-shrink-0">
-                      <span className="material-symbols-outlined text-[20px]">receipt_long</span>
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <div className="flex items-center gap-space-xs">
-                        <span className="font-label-lg text-label-lg text-on-surface font-bold truncate">
-                          فاتورة {invoiceLabel(sale)}
+                  <span className="flex flex-col min-w-0">
+                    <span className="text-label-lg text-on-surface flex flex-wrap items-center gap-x-2">
+                      فاتورة {invoiceLabel(sale)}
+                      {isReturned(sale) && (
+                        <span className="text-label-md px-2 rounded-full bg-error-container text-on-error-container">
+                          مرتجعة
                         </span>
-                        <span
-                          className={`font-label-sm text-label-sm px-2 py-0.5 rounded-full flex-shrink-0 ${isReturned(sale) ? 'bg-error-container text-on-error-container' : 'bg-secondary-container text-on-secondary-container'}`}
-                        >
-                          {isReturned(sale) ? 'مرتجعة' : 'مكتملة'}
-                        </span>
-                      </div>
-                      <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
-                        {sale.items?.length || 0} صنف · {timeAgo(sale.created_at)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex flex-col items-end flex-shrink-0">
-                    <span className="font-headline-sm text-headline-sm text-primary font-bold">
-                      {formatNumber(sale.total)}
+                      )}
                     </span>
-                    <span className="font-label-sm text-label-sm text-on-surface-variant">₪</span>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </section>
-      <section className="flex flex-col gap-space-sm mb-space-md">
-        <div className="flex items-center justify-between px-space-xs">
-          <div className="flex items-center gap-space-xs">
-            <span className="material-symbols-outlined text-secondary text-[20px]">
-              trending_up
-            </span>
-            <h2 className="font-headline-sm text-headline-sm text-on-surface font-bold">
-              الأدوية الأكثر طلباً اليوم
-            </h2>
-          </div>
-          <span className="font-label-sm text-label-sm text-on-surface-variant">
-            حسب وتيرة الصرف
-          </span>
-        </div>
-        {data.topProducts.length === 0 ? (
-          <div className="bg-surface-container-lowest rounded-2xl shadow-sm border border-surface-container/50 p-space-md text-center">
-            <p className="font-body-sm text-body-sm text-on-surface-variant">
-              لم تُصرف أدوية اليوم بعد — تظهر هنا الأدوية الأعلى طلباً.
-            </p>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-space-xs">
-            {data.topProducts.map(({ product, qty }) => (
-              <div
-                className="flex items-center justify-between p-space-md bg-surface-container-lowest rounded-2xl shadow-sm border border-surface-container/50 hover:shadow-md transition-all duration-200"
-                key={product.id}
-              >
-                <div className="flex items-center gap-space-sm min-w-0">
-                  <div className="w-12 h-12 rounded-2xl bg-surface-container flex items-center justify-center text-primary flex-shrink-0 shadow-xs">
-                    <span className="material-symbols-outlined text-[24px]">
-                      {categoryIcon(product.category)}
+                    <span className="text-body-sm text-on-surface-variant line-clamp-1">
+                      {timeAgo(sale.created_at)} ·{' '}
+                      {(sale.items || []).map((it) => it.name).join('، ')}
                     </span>
-                  </div>
-                  <div className="flex flex-col min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-label-lg text-label-lg text-on-surface font-bold truncate">
-                        {product.name}
-                      </span>
-                      <span
-                        className={`font-label-sm text-label-sm px-2 py-0.5 rounded-full font-medium ${product.stock <= (product.low_stock_threshold ?? 2) ? 'bg-error-container text-on-error-container' : 'bg-secondary-container/40 text-on-secondary-container'}`}
-                      >
-                        {product.stock <= (product.low_stock_threshold ?? 2) ? 'منخفض' : 'متوفر'}
-                      </span>
-                    </div>
-                    <span className="font-body-sm text-body-sm text-on-surface-variant">
-                      تم صرف {qty} وحدة · المتبقي: {formatNumber(product.stock)}
-                    </span>
-                  </div>
-                </div>
-                <div className="text-left flex-shrink-0">
-                  <span className="font-label-lg text-label-lg text-secondary font-bold block">
-                    {formatNumber(product.price)} ₪
                   </span>
+                  <span
+                    className={`text-body-lg font-bold shrink-0 ${isReturned(sale) ? 'text-on-surface-variant line-through' : 'text-primary'}`}
+                  >
+                    {formatNumber(sale.total)} ₪
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+        {data.topProducts.length > 0 && (
+          <section className="flex flex-col gap-space-sm min-w-0">
+            <h2 className="text-headline-sm font-bold text-on-surface min-h-[2.5rem] flex items-center">
+              الأكثر مبيعاً اليوم
+            </h2>
+            <div className="bg-surface-container-lowest rounded-2xl shadow-sm divide-y divide-outline-variant/40">
+              {data.topProducts.map(({ product, qty }) => (
+                <div
+                  className="flex items-center justify-between gap-space-sm px-space-md py-space-sm"
+                  key={product.id}
+                >
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-label-lg text-on-surface break-words">
+                      {product.name}
+                    </span>
+                    <span className="text-body-sm text-on-surface-variant">
+                      الباقي {formatNumber(product.stock)} علبة
+                    </span>
+                  </div>
+                  <span className="text-label-lg text-secondary shrink-0">بيع منه {qty}</span>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </section>
         )}
-      </section>
+      </div>
       <Modal
         open={!!preview}
         onClose={() => setPreview(null)}
         title={preview?.title || ''}
-        icon="info"
-        iconClass="bg-primary/10 text-primary"
+        icon={preview?.icon}
+        iconClass={preview?.cls}
         footer={
           <button
-            onClick={() => setPreview(null)}
-            className="px-space-md py-2 rounded-lg bg-primary text-on-primary font-label-md text-label-md font-semibold hover:bg-primary-container transition-transform active:scale-95"
+            onClick={() => navigate('/inventory')}
+            className="flex-1 h-12 rounded-xl bg-primary text-on-primary text-label-lg"
           >
-            تم الاطلاع
+            فتح المخزون
           </button>
         }
       >
-        <div className="font-body-md text-body-md text-on-surface-variant whitespace-pre-line leading-relaxed">
-          {preview?.body}
+        <div className="flex flex-col divide-y divide-outline-variant/40">
+          {preview?.rows.map((row) => (
+            <div
+              className="py-space-sm flex items-start justify-between gap-space-sm"
+              key={row.key}
+            >
+              <span className="text-label-lg text-on-surface min-w-0 break-words">{row.name}</span>
+              <span className="text-body-sm text-on-surface-variant text-left shrink-0 max-w-[55%]">
+                {row.detail}
+              </span>
+            </div>
+          ))}
         </div>
       </Modal>
       <Modal
@@ -1221,7 +890,7 @@ export default function Dashboard() {
         title={invoice ? `${editing ? 'تعديل ' : ''}الفاتورة ${invoiceLabel(invoice)}` : ''}
         subtitle={
           invoice
-            ? `${formatDateTime(invoice.created_at)}${editing ? ' · عدّل الكميات والوحدة ثم احفظ' : ` · ${invoice.items?.length || 0} أصناف${paymentLabel(invoice.payment_method) ? ` · الدفع: ${paymentLabel(invoice.payment_method)}` : ''}`}`
+            ? `${formatDateTime(invoice.created_at)}${editing ? ' · عدّل الكميات والوحدة ثم احفظ' : ` · عدد الأصناف: ${invoice.items?.length || 0}${paymentLabel(invoice.payment_method) ? ` · الدفع: ${paymentLabel(invoice.payment_method)}` : ''}`}`
             : ''
         }
         icon="receipt_long"
@@ -1289,7 +958,7 @@ export default function Dashboard() {
               </span>
               <input
                 className="w-full h-11 bg-surface-container-low text-on-surface pr-10 pl-4 rounded-xl text-body-sm font-body-sm shadow-sm outline-none placeholder:text-outline"
-                placeholder="إضافة صنف جديد للفاتورة (بحث بالاسم أو الباركود)..."
+                placeholder="ابحث عن صنف لإضافته"
                 value={productQuery}
                 onChange={(e) => setProductQuery(e.target.value)}
               />
@@ -1332,18 +1001,18 @@ export default function Dashboard() {
                     key={item.key}
                   >
                     <div className="flex items-center justify-between gap-space-xs">
-                      <span className="font-label-md text-label-md text-on-surface font-semibold truncate">
+                      <span className="text-label-lg text-on-surface break-words min-w-0">
                         {item.name}
                       </span>
                       <span className="font-label-md text-label-md text-primary font-bold shrink-0">
                         {formatNumber(item.amt)} ₪
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <div className="flex items-center bg-surface-container-lowest rounded-lg px-1 py-0.5 shadow-sm">
                         <button
                           onClick={() => changeQty(item, item.qty - 1)}
-                          className="w-7 h-7 rounded bg-surface-container text-on-surface flex items-center justify-center active:scale-95 text-sm"
+                          className="w-10 h-10 rounded-lg bg-surface-container text-on-surface flex items-center justify-center active:scale-95 text-lg"
                         >
                           -
                         </button>
@@ -1352,20 +1021,20 @@ export default function Dashboard() {
                         </span>
                         <button
                           onClick={() => changeQty(item, item.qty + 1)}
-                          className="w-7 h-7 rounded bg-primary text-on-primary flex items-center justify-center active:scale-95 text-sm"
+                          className="w-10 h-10 rounded-lg bg-primary text-on-primary flex items-center justify-center active:scale-95 text-lg"
                         >
                           +
                         </button>
                       </div>
                       {units ? (
-                        <div className="flex items-center gap-1 flex-1 min-w-0">
+                        <div className="order-last w-full flex flex-wrap items-center gap-1">
                           {units.map((unit) => {
                             const selected = (item.unit || 'pack') === unit
 
                             return (
                               <button
                                 onClick={() => changeUnit(item, unit)}
-                                className={`h-8 px-2.5 rounded-lg font-label-sm text-label-sm font-semibold flex items-center gap-1 transition-all ${selected ? 'bg-primary text-on-primary shadow-sm' : 'bg-surface-container-lowest text-on-surface-variant'}`}
+                                className={`h-10 px-2.5 rounded-lg text-label-md font-semibold flex items-center gap-1 whitespace-nowrap transition-all ${selected ? 'bg-primary text-on-primary shadow-sm' : 'bg-surface-container-lowest text-on-surface-variant'}`}
                                 key={unit}
                               >
                                 {unitLabel(unit)}
@@ -1386,7 +1055,7 @@ export default function Dashboard() {
                       <button
                         onClick={() => removeItem(item.key)}
                         aria-label="حذف الصنف"
-                        className="w-8 h-8 rounded-lg bg-error-container/40 text-error flex items-center justify-center active:scale-95 transition-transform"
+                        className="mr-auto w-10 h-10 rounded-lg bg-error-container/40 text-error flex items-center justify-center active:scale-95 transition-transform"
                       >
                         <span className="material-symbols-outlined text-[16px]">delete</span>
                       </button>
@@ -1404,7 +1073,7 @@ export default function Dashboard() {
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex flex-col min-w-0">
-                      <span className="font-label-md text-label-md text-on-surface font-semibold truncate">
+                      <span className="text-label-lg text-on-surface break-words min-w-0">
                         {item.name}
                       </span>
                       <span className="font-body-sm text-body-sm text-on-surface-variant">
@@ -1486,14 +1155,14 @@ export default function Dashboard() {
             {editing && (
               <div className="flex flex-col gap-1 bg-surface-container-low rounded-lg p-2">
                 <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  السعر الإجمالي (₪)، يتغير مع الأصناف ويمكنك كتابة غيره
+                  المبلغ النهائي (₪)، يتغير مع الأصناف ويمكنك كتابة غيره
                 </label>
                 <input
                   type="number"
                   min="0"
                   step="0.01"
                   placeholder={formatNumber(editGross)}
-                  className="w-full h-10 px-3 rounded-lg bg-surface-container-lowest text-on-surface font-label-md font-bold text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  className="w-full h-10 px-3 rounded-lg bg-surface-container-lowest text-body-lg font-bold text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                   value={itemsChanged ? String(finalTotal) : editTotal}
                   onChange={(e) => changeTotal(e.target.value)}
                 />

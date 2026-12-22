@@ -154,7 +154,7 @@ export default function Settings() {
                     setNameOpen(true)
                   }}
                   aria-label="تعديل اسم الدكتور"
-                  className="w-8 h-8 rounded-lg bg-surface-container text-primary flex items-center justify-center active:scale-90 transition-transform"
+                  className="w-11 h-11 rounded-lg bg-surface-container text-primary flex items-center justify-center active:scale-90 transition-transform"
                 >
                   <span className="material-symbols-outlined text-[18px]">edit</span>
                 </button>
@@ -168,8 +168,8 @@ export default function Settings() {
               <span className="material-symbols-outlined text-[18px]">save</span>
             </div>
             <div className="flex flex-col min-w-0">
-              <span className="font-label-sm text-label-sm text-on-surface-variant">حالة التشغيل</span>
-              <span className="font-label-md text-label-md font-semibold text-on-surface truncate">البيانات محفوظة على هذا الجهاز</span>
+              <span className="font-label-sm text-label-sm text-on-surface-variant">مكان البيانات</span>
+              <span className="text-label-lg text-on-surface">البيانات محفوظة على هذا الجهاز</span>
             </div>
           </div>
         </div>
@@ -179,7 +179,7 @@ export default function Settings() {
       <div className="flex flex-col gap-space-sm">
         <div className="flex items-center gap-space-xs px-space-xs">
           <span className="material-symbols-outlined text-primary text-[20px]">tune</span>
-          <span className="font-headline-sm text-headline-sm text-on-surface">تفضيلات النظام والتشغيل</span>
+          <span className="font-headline-sm text-headline-sm text-on-surface">شكل البرنامج</span>
         </div>
         <div className="bg-surface-container-lowest rounded-3xl p-5 shadow-sm border border-outline-variant/15 flex flex-col gap-space-md">
           {/* Dark mode */}
@@ -189,8 +189,8 @@ export default function Settings() {
                 <span className="material-symbols-outlined text-[22px]">dark_mode</span>
               </div>
               <div className="flex flex-col min-w-0">
-                <span className="font-label-lg text-label-lg text-on-surface">الوضع الداكن المريح للعين</span>
-                <span className="font-body-sm text-body-sm text-on-surface-variant">موصى به أثناء ورديات العمل الليلية</span>
+                <span className="font-label-lg text-label-lg text-on-surface">الوضع الداكن</span>
+                <span className="font-body-sm text-body-sm text-on-surface-variant">ألوان أهدأ للعمل ليلاً</span>
               </div>
             </div>
             <button
@@ -213,50 +213,50 @@ export default function Settings() {
       <div className="flex flex-col gap-space-sm">
         <div className="flex items-center gap-space-xs px-space-xs">
           <span className="material-symbols-outlined text-primary text-[20px]">save</span>
-          <span className="font-headline-sm text-headline-sm text-on-surface">النسخ الاحتياطي ونقل البيانات</span>
+          <span className="font-headline-sm text-headline-sm text-on-surface">النسخ الاحتياطي</span>
         </div>
         <div className="bg-surface-container-lowest rounded-3xl p-5 shadow-sm border border-outline-variant/15 flex flex-col gap-space-md">
           <AutoBackupCard />
           <div className="border-t border-outline-variant/15" />
           {/* Export */}
-          <div className="flex items-center justify-between gap-space-sm">
-            <div className="flex items-center gap-space-sm min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-space-sm">
+            <div className="flex-1 min-w-[14rem] flex items-start gap-space-sm">
               <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary flex-shrink-0">
                 <span className="material-symbols-outlined text-[22px]">ios_share</span>
               </div>
               <div className="flex flex-col min-w-0">
-                <span className="font-label-lg text-label-lg text-on-surface">تصدير كل البيانات إلى ملف</span>
+                <span className="font-label-lg text-label-lg text-on-surface">حفظ نسخة في ملف</span>
                 <span className="font-body-sm text-body-sm text-on-surface-variant">
-                  يحفظ الأصناف والفواتير والحسابات والإعدادات كاملة في ملف واحد على هذا الجهاز.
+                  ملف واحد فيه كل الأصناف والفواتير والحسابات.
                 </span>
               </div>
             </div>
             <button
               onClick={handleExport}
               disabled={exporting}
-              className="bg-primary text-on-primary font-label-md text-label-md px-3 py-1.5 rounded-lg active:scale-95 transition-transform flex items-center gap-1 shadow-xs flex-shrink-0 disabled:opacity-60"
+              className="bg-primary text-on-primary text-label-lg h-11 px-space-md rounded-lg active:scale-95 transition-transform flex items-center gap-1 shadow-xs flex-shrink-0 disabled:opacity-60"
             >
               <span className="material-symbols-outlined text-[16px]">{exporting ? 'progress_activity' : 'file_download'}</span>
-              <span>{exporting ? 'جارٍ الإصدار...' : 'إصدار ملف'}</span>
+              <span>{exporting ? 'جارٍ الحفظ...' : 'حفظ نسخة'}</span>
             </button>
           </div>
           <div className="border-t border-outline-variant/15" />
           {/* Import */}
-          <div className="flex items-center justify-between gap-space-sm">
-            <div className="flex items-center gap-space-sm min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-space-sm">
+            <div className="flex-1 min-w-[14rem] flex items-start gap-space-sm">
               <div className="w-10 h-10 rounded-xl bg-secondary/15 flex items-center justify-center text-secondary flex-shrink-0">
                 <span className="material-symbols-outlined text-[22px]">file_upload</span>
               </div>
               <div className="flex flex-col min-w-0">
-                <span className="font-label-lg text-label-lg text-on-surface">استيراد البيانات من ملف</span>
+                <span className="font-label-lg text-label-lg text-on-surface">استرجاع نسخة</span>
                 <span className="font-body-sm text-body-sm text-on-surface-variant">
-                  لنقل البيانات لجهاز جديد: اختر نفس الملف الذي صدره البرنامج ليحل محل كل بيانات هذا الجهاز.
+                  تحل محل كل البيانات الموجودة على هذا الجهاز.
                 </span>
               </div>
             </div>
             <button
               onClick={() => fileInputRef.current && fileInputRef.current.click()}
-              className="bg-secondary text-on-secondary font-label-md text-label-md px-3 py-1.5 rounded-lg active:scale-95 transition-transform flex items-center gap-1 shadow-xs flex-shrink-0"
+              className="bg-primary/10 text-primary text-label-lg h-11 px-space-md rounded-lg active:scale-95 transition-transform flex items-center gap-1 shadow-xs flex-shrink-0"
             >
               <span className="material-symbols-outlined text-[16px]">folder_open</span>
               <span>اختيار ملف</span>
@@ -299,7 +299,7 @@ export default function Settings() {
       <div className="flex flex-col gap-space-sm">
         <div className="flex items-center gap-space-xs px-space-xs">
           <span className="material-symbols-outlined text-primary text-[20px]">psychology_alt</span>
-          <span className="font-headline-sm text-headline-sm text-on-surface">التواصل مع التطوير</span>
+          <span className="font-headline-sm text-headline-sm text-on-surface">المساعدة</span>
         </div>
         <div className="bg-surface-container-lowest rounded-3xl p-5 shadow-sm border border-outline-variant/15 flex flex-col gap-space-md">
           <div className="flex items-center gap-space-sm">
@@ -320,8 +320,8 @@ export default function Settings() {
                 <span className="material-symbols-outlined text-[22px]">chat</span>
               </div>
               <div className="flex flex-col min-w-0 flex-1">
-                <span className="font-label-lg text-label-lg text-on-surface font-bold">واتساب (تواصل فوري)</span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant truncate" dir="ltr">{CONTACT.whatsapp}</span>
+                <span className="font-label-lg text-label-lg text-on-surface font-bold">واتساب</span>
+                <span className="font-label-sm text-label-sm text-on-surface-variant break-all" dir="ltr">{CONTACT.whatsapp}</span>
               </div>
               <span className="material-symbols-outlined text-[18px] text-on-surface-variant flex-shrink-0">open_in_new</span>
             </button>
@@ -334,7 +334,7 @@ export default function Settings() {
               </div>
               <div className="flex flex-col min-w-0 flex-1">
                 <span className="font-label-lg text-label-lg text-on-surface font-bold">البريد الإلكتروني</span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant truncate" dir="ltr">{CONTACT.email}</span>
+                <span className="font-label-sm text-label-sm text-on-surface-variant break-all" dir="ltr">{CONTACT.email}</span>
               </div>
               <span className="material-symbols-outlined text-[18px] text-on-surface-variant flex-shrink-0">open_in_new</span>
             </button>
@@ -349,8 +349,8 @@ export default function Settings() {
       <Modal
         open={nameOpen}
         onClose={() => setNameOpen(false)}
-        title="تعديل اسم الدكتور"
-        subtitle="الاسم المعروض في التقارير والفواتير"
+        title="اسمك"
+        subtitle="يظهر في الشاشة الرئيسية والتقارير"
         icon="badge"
         iconClass="bg-primary/10 text-primary"
         footer={
@@ -385,7 +385,7 @@ export default function Settings() {
             setPendingImport(null)
           }
         }}
-        title="تأكيد استيراد البيانات"
+        title="استرجاع النسخة"
         subtitle="استبدال كامل لبيانات هذا الجهاز"
         icon="warning"
         iconClass="bg-error-container text-error"
@@ -407,7 +407,7 @@ export default function Settings() {
               className="flex-1 bg-error text-on-error font-label-lg text-label-lg py-3 rounded-lg active:scale-95 transition-transform shadow-sm flex items-center justify-center gap-1 disabled:opacity-60"
             >
               <span className="material-symbols-outlined text-[18px]">{importing ? 'progress_activity' : 'done_all'}</span>
-              <span>{importing ? 'جارٍ الاستيراد...' : 'استبدال واستيراد'}</span>
+              <span>{importing ? 'جارٍ الاسترجاع...' : 'حذف الحالي واسترجاع النسخة'}</span>
             </button>
           </>
         }
@@ -423,13 +423,13 @@ export default function Settings() {
           </div>
           <div className="bg-surface-container-low p-space-sm rounded-lg flex flex-col gap-1">
             <div className="flex justify-between font-label-md text-label-md">
-              <span className="text-on-surface-variant">الملف المستورد:</span>
+              <span className="text-on-surface-variant">الملف:</span>
               <span className="text-on-surface font-bold">
                 نسخة صادرة من هذا البرنامج
               </span>
             </div>
             <div className="flex justify-between font-label-md text-label-md">
-              <span className="text-on-surface-variant">تاريخ إصدار النسخة:</span>
+              <span className="text-on-surface-variant">تاريخ النسخة:</span>
               <span className="text-on-surface font-bold" dir="ltr">
                 {pendingImport?.exported_at ? new Date(pendingImport.exported_at).toLocaleString() : '—'}
               </span>

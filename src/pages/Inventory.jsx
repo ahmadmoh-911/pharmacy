@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import ExpiryHint from '../components/ExpiryHint'
 import SupplierPicker from '../components/SupplierPicker'
@@ -9,6 +9,7 @@ import { db } from '../db'
 import { NO_EXPIRY, expiryStatus, formatNumber } from '../lib/format'
 import { normalizeBarcode, scanBarcode } from '../lib/scanner'
 import { categoryIcon, getProductsWithStock } from '../lib/stock'
+import { hasSubUnits } from '../lib/units'
 
 /**
  * The main product name, SKU and barcode accept no Arabic letters or digits.
@@ -31,7 +32,7 @@ const stockBadge = (stock, threshold, expired) => {
     return {
       label:
         expired >= stock
-          ? `منتهي الصلاحية • ${formatNumber(stock)} علبة`
+          ? `منتهي الصلاحية، ${formatNumber(stock)} علبة`
           : `${formatNumber(stock)} علبة، منها ${formatNumber(expired)} منتهية`,
       cls: 'bg-error-container text-on-error-container',
     }
@@ -39,11 +40,11 @@ const stockBadge = (stock, threshold, expired) => {
 
   return stock <= (threshold ?? 2)
     ? {
-        label: `منخفض • ${formatNumber(stock)} علبة`,
-        cls: 'bg-surface-variant text-on-surface-variant',
+        label: stock > 0 ? `ناقص، باقي ${formatNumber(stock)} علبة` : 'نافد',
+        cls: 'bg-error-container text-on-error-container',
       }
     : {
-        label: `متوفر • ${formatNumber(stock)} علبة`,
+        label: `متوفر ${formatNumber(stock)} علبة`,
         cls: 'bg-secondary-container text-on-secondary-container',
       }
 }
@@ -80,6 +81,7 @@ const CATEGORIES = [
 
 export default function Inventory() {
   const location = useLocation()
+  const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('all')
   const [stockFilter, setStockFilter] = useState('all')
@@ -133,7 +135,19 @@ export default function Inventory() {
     }
   }, [])
 
-  const products = useLiveQuery(() => getProductsWithStock(), [], []) || []
+  const loadedProducts = useLiveQuery(() => getProductsWithStock())
+  const products = loadedProducts || []
+
+  const wantedId = location.state?.productId
+
+  useEffect(() => {
+    const product = wantedId && products.find((p) => p.id === wantedId)
+
+    if (product) {
+      setDetail(product)
+      navigate('.', { replace: true, state: null })
+    }
+  }, [wantedId, products])
 
   const suppliers =
     useLiveQuery(
@@ -313,7 +327,7 @@ export default function Inventory() {
       !Number.isFinite(Number(batchForm.quantity)) ||
       Number(batchForm.quantity) <= 0
     ) {
-      showToast('كمية الدفعة مطلوبة', 'حدّد الكمية المدخلة للدفعة الأولى قبل الحفظ.', 'warning')
+      showToast('الكمية مطلوبة', 'اكتب كم علبة عندك قبل الحفظ.', 'warning')
       return
     }
 
@@ -370,7 +384,7 @@ export default function Inventory() {
       })
 
       setAddOpen(false)
-      showToast('تمت إضافة الصنف', 'تم إدراج الصنف ودفعته في المخزون المحلي بنجاح.')
+      showToast('تمت إضافة الصنف', 'الصنف جاهز للبيع الآن.')
     } catch (err) {
       showToast('تعذر الحفظ', err.message, 'error')
     }
@@ -402,7 +416,7 @@ export default function Inventory() {
       })
 
       setNewBatch(EMPTY_BATCH)
-      showToast('تم تسجيل الدفعة', 'أُضيفت الدفعة الجديدة وارتفع الرصيد فوراً.')
+      showToast('تمت إضافة الكمية', 'زادت كمية الصنف في المخزون.')
     } catch (err) {
       showToast('تعذر الحفظ', err.message, 'error')
     }
@@ -514,81 +528,62 @@ export default function Inventory() {
 
   return (
     <div className="flex flex-col gap-space-md p-space-md">
-      <section className="flex items-center justify-between gap-space-sm">
-        <div>
-          <h1 className="font-headline-md text-headline-md text-on-surface font-bold">
-            إدارة المخزون
-          </h1>
-          <p className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
-            تتبع أدويتك وصلاحيتها من رف واحد
-          </p>
-        </div>
+      <section className="flex items-center gap-space-sm">
+        <h1 className="hidden lg:block flex-1 text-headline-md text-on-surface">المخزون</h1>
         <button
           onClick={openAdd}
-          className="hidden md:flex items-center gap-1.5 h-10 px-4 rounded-lg bg-primary text-on-primary font-label-md text-label-md font-semibold shadow-sm active:scale-95 transition-transform"
+          className="flex-1 lg:flex-none h-12 px-space-md rounded-xl bg-primary text-on-primary text-label-lg shadow-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
         >
-          <span className="material-symbols-outlined text-[18px]">add_box</span>إضافة صنف
+          <span className="material-symbols-outlined text-[22px]">add</span>إضافة صنف
+        </button>
+        <button
+          onClick={scanNewProduct}
+          disabled={scanning}
+          className="flex-1 lg:flex-none h-12 px-space-md rounded-xl bg-primary/10 text-primary text-label-lg flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-60"
+        >
+          <span className="material-symbols-outlined text-[22px]">barcode_scanner</span>
+          {scanning ? 'جارٍ المسح...' : 'إضافة بالمسح'}
         </button>
       </section>
-      <section className="grid grid-cols-3 gap-space-sm">
-        <div className="bg-surface-container-lowest p-space-sm rounded-2xl shadow-sm border border-surface-container/60 flex flex-col gap-1">
-          <span className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-            <span className="material-symbols-outlined text-[18px]">inventory_2</span>
+      <section className="flex flex-col gap-space-sm">
+        <div className="relative">
+          <span className="absolute inset-y-0 right-3 flex items-center pointer-events-none text-primary">
+            <span className="material-symbols-outlined text-[22px]">search</span>
           </span>
-          <span className="font-headline-md text-headline-md font-bold text-on-surface">
-            {stats.total}
-          </span>
-          <p className="font-label-sm text-label-sm text-on-surface-variant">
-            إجمالي الأصناف <span className="font-semibold text-on-surface">أصناف</span>
-          </p>
+          <input
+            className="w-full h-12 pr-11 pl-4 rounded-xl bg-surface-container-lowest text-body-lg text-on-surface"
+            placeholder="ابحث بالاسم أو الباركود"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
         </div>
-        <div className="bg-surface-container-lowest p-space-sm rounded-2xl shadow-sm border border-surface-container/60 flex flex-col gap-1">
-          <span className="w-8 h-8 rounded-xl bg-secondary-container/40 text-secondary flex items-center justify-center">
-            <span className="material-symbols-outlined text-[18px]">verified</span>
-          </span>
-          <span className="font-headline-md text-headline-md font-bold text-secondary">
-            {stats.total - stats.out - stats.low}
-          </span>
-          <p className="font-label-sm text-label-sm text-on-surface-variant">
-            مخزون ممتاز <span className="font-semibold text-secondary">كافية</span>
-          </p>
+        <div className="grid grid-cols-4 gap-space-xs">
+          {[
+            { key: 'all', label: 'الكل', count: stats.total, cls: 'text-on-surface' },
+            {
+              key: 'optimal',
+              label: 'متوفر',
+              count: stats.total - stats.out - stats.low,
+              cls: 'text-secondary',
+            },
+            { key: 'low', label: 'ناقص', count: stats.low, cls: 'text-error' },
+            { key: 'out', label: 'نافد', count: stats.out, cls: 'text-error' },
+          ].map((item) => (
+            <button
+              onClick={() => setStockFilter(item.key)}
+              aria-pressed={stockFilter === item.key}
+              className={`flex flex-col items-center py-space-xs rounded-xl border-2 bg-surface-container-lowest transition-colors ${stockFilter === item.key ? 'border-primary' : 'border-transparent shadow-sm'}`}
+              key={item.key}
+            >
+              <span className={`text-headline-sm font-bold ${item.cls}`}>{item.count}</span>
+              <span className="text-label-md text-on-surface-variant">{item.label}</span>
+            </button>
+          ))}
         </div>
-        <div className="bg-surface-container-lowest p-space-sm rounded-2xl shadow-sm border border-surface-container/60 flex flex-col gap-1">
-          <span className="w-8 h-8 rounded-xl bg-error-container/40 text-error flex items-center justify-center">
-            <span className="material-symbols-outlined text-[18px]">priority_high</span>
-          </span>
-          <span className="font-headline-md text-headline-md font-bold text-error">
-            {stats.low + stats.out}
-          </span>
-          <p className="font-label-sm text-label-sm text-on-surface-variant">
-            تنبيهات النقص <span className="font-semibold text-error">بحاجة لتوريد</span>
-          </p>
-        </div>
-      </section>
-      <section className="flex flex-col gap-space-xs">
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <div className="absolute inset-y-0 right-3 flex items-center pointer-events-none text-on-surface-variant">
-              <span className="material-symbols-outlined text-[20px]">search</span>
-            </div>
-            <input
-              className="w-full h-12 bg-surface-container-lowest text-on-surface pr-10 pl-4 rounded-xl text-body-sm font-body-sm shadow-sm outline-none placeholder:text-outline focus:bg-surface-container-low transition-colors"
-              placeholder="البحث باسم الدواء، الباركود، أو SKU..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-          <button
-            onClick={openAdd}
-            className="h-12 px-3 sm:px-4 rounded-xl bg-primary text-on-primary font-label-md text-label-md font-semibold shadow-sm hover:bg-primary-container active:scale-95 transition-transform flex items-center justify-center gap-1.5 shrink-0"
-          >
-            <span className="material-symbols-outlined text-[18px]">add_circle</span>
-            <span className="hidden sm:inline">إضافة صنف</span>
-          </button>
-        </div>
-        <div className="grid grid-cols-2 gap-space-xs">
+        {categoryOptions.length > 2 && (
           <select
-            className="w-full h-11 px-3 rounded-xl bg-surface-container-lowest text-on-surface font-body-sm shadow-sm outline-none"
+            aria-label="التصنيف"
+            className="w-full h-12 rounded-xl bg-surface-container-lowest text-body-md text-on-surface"
             value={category}
             onChange={(e) => setCategory(e.target.value)}
           >
@@ -598,62 +593,21 @@ export default function Inventory() {
               </option>
             ))}
           </select>
-          <select
-            className="w-full h-11 px-3 rounded-xl bg-surface-container-lowest text-on-surface font-body-sm shadow-sm outline-none"
-            value={stockFilter}
-            onChange={(e) => setStockFilter(e.target.value)}
-          >
-            <option value="all">كل مستويات المخزون</option>
-            <option value="low">مخزون منخفض</option>
-            <option value="optimal">متوفر</option>
-            <option value="out">نافد</option>
-          </select>
-        </div>
-        <div className="bg-primary/10 rounded-2xl p-space-sm flex items-center justify-between gap-space-sm border border-primary/15">
-          <div className="flex items-center gap-space-sm min-w-0">
-            <span className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center text-on-primary shrink-0 shadow-sm">
-              <span className="material-symbols-outlined text-[20px]">qr_code_scanner</span>
-            </span>
-            <div className="flex flex-col min-w-0">
-              <span className="font-label-md text-label-md text-on-surface font-bold">
-                المسح الضوئي المباشر للباركود
-              </span>
-              <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
-                لتسريع إدخال الأصناف الجديدة
-              </span>
-            </div>
-          </div>
-          <button
-            onClick={scanNewProduct}
-            disabled={scanning}
-            className="bg-primary text-on-primary px-3.5 py-2 rounded-2xl font-label-md text-label-md font-semibold flex items-center justify-center gap-1 active:scale-95 transition-transform shadow-sm shrink-0 disabled:opacity-60"
-          >
-            <span className="material-symbols-outlined text-[18px]">
-              {scanning ? 'progress_activity animate-spin' : 'photo_camera'}
-            </span>
-            <span className="hidden sm:inline">
-              {scanning ? 'جارٍ المسح...' : 'تشغيل الكاميرا'}
-            </span>
-          </button>
-        </div>
+        )}
       </section>
-      {filtered.length === 0 ? (
+      {!loadedProducts ? null : filtered.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-10 bg-surface-container-lowest rounded-xl shadow-sm text-center px-4">
           <div className="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center text-outline mb-2">
             <span className="material-symbols-outlined text-3xl">inventory_2</span>
           </div>
           <p className="font-label-lg text-label-lg font-bold text-on-surface">
-            لا توجد أصناف مطابقة
+            {products.length === 0 ? 'المخزون فارغ' : 'لا توجد أصناف مطابقة'}
           </p>
           <p className="font-body-sm text-body-sm text-on-surface-variant mt-1">
-            جرّب تعديل البحث أو التصفية، أو أضف صنفاً جديداً.
+            {products.length === 0
+              ? 'اضغط «إضافة صنف» لإدخال أول دواء مع سعره وكميته.'
+              : 'جرّب اسماً آخر أو اختر «الكل».'}
           </p>
-          <button
-            onClick={openAdd}
-            className="mt-3 h-9 px-4 rounded-lg bg-primary text-on-primary font-label-md text-label-md font-semibold flex items-center gap-1"
-          >
-            <span className="material-symbols-outlined text-[16px]">add</span>إضافة صنف جديد
-          </button>
         </div>
       ) : (
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-space-sm">
@@ -663,113 +617,97 @@ export default function Inventory() {
               product.low_stock_threshold,
               product.expired_stock,
             )
-            const isLow = product.stock <= (product.low_stock_threshold ?? 2)
+            const expiry = expiryStatus(product.expiry)
 
             return (
               <article
-                className="flex flex-col p-space-sm rounded-xl bg-surface-container-lowest shadow-sm gap-space-xs"
+                className="flex flex-col p-space-sm rounded-xl bg-surface-container-lowest shadow-sm gap-space-sm justify-between"
                 key={product.id}
               >
-                <div className="flex items-start justify-between gap-space-xs">
-                  <div className="flex items-center gap-space-sm min-w-0">
-                    <div className="w-14 h-14 rounded-lg bg-surface-container-low shrink-0 flex items-center justify-center text-primary">
-                      <span className="material-symbols-outlined text-[26px]">
-                        {categoryIcon(product.category)}
+                <div className="flex items-start gap-space-sm">
+                  <span className="w-11 h-11 rounded-xl bg-primary/10 text-primary shrink-0 flex items-center justify-center">
+                    <span className="material-symbols-outlined text-[24px]">
+                      {categoryIcon(product.category)}
+                    </span>
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-start justify-between gap-space-sm">
+                      <h2 className="text-body-lg font-semibold text-on-surface min-w-0 break-words">
+                        {product.name}
+                      </h2>
+                      <span className="text-body-lg font-bold text-primary shrink-0">
+                        {formatNumber(product.price)} ₪
                       </span>
                     </div>
-                    <div className="flex flex-col min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-label-lg text-label-lg font-bold text-on-surface truncate">
-                          {product.name}
-                        </span>
-                        {product.scientific && (
-                          <span
-                            className="font-label-sm text-label-sm text-on-surface-variant truncate"
-                            dir="ltr"
-                          >
-                            {product.scientific}
+                    {product.scientific && (
+                      <p className="text-body-sm text-on-surface-variant break-words">
+                        <bdi>{product.scientific}</bdi>
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1">
+                      <span className={`px-2.5 py-0.5 rounded-full text-label-md ${badge.cls}`}>
+                        {badge.label}
+                      </span>
+                      {(expiry.tone === 'error' || expiry.tone === 'warning') &&
+                        !(product.expired_stock > 0) && (
+                          <span className="px-2.5 py-0.5 rounded-full text-label-md bg-amber-100 text-amber-800">
+                            {expiry.label}
                           </span>
                         )}
-                      </div>
-                      <span className="font-body-sm text-body-sm text-on-surface-variant">
-                        {product.category} {product.rx ? '• يتطلب وصفة' : ''}
-                      </span>
-                      <span className="flex items-center gap-1 mt-0.5 font-label-sm text-label-sm text-on-surface-variant">
-                        موقع التخزين:
-                        <span className={`font-semibold ${isLow ? 'text-error' : 'text-tertiary'}`}>
-                          {product.shelf || 'رف غير محدد'}
-                        </span>
-                      </span>
                     </div>
+                    <p className="text-body-sm text-on-surface-variant mt-1">
+                      {[
+                        product.category,
+                        product.rx && !isRxCategory(product.category || '') && 'بوصفة',
+                        product.shelf && `الرف ${product.shelf}`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
                   </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-full font-label-sm text-label-sm font-bold shrink-0 ${badge.cls}`}
-                  >
-                    {badge.label}
-                  </span>
                 </div>
-                <div
-                  className={`flex flex-wrap items-center justify-between gap-2 pt-2 ${isLow ? 'bg-error-container/20' : 'bg-surface-container-low/50'} p-space-xs rounded-lg mt-1`}
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="font-label-sm text-label-sm text-on-surface-variant">
-                      سعر البيع:
-                    </span>
-                    <span
-                      className={`font-label-md text-label-md font-bold ${isLow ? 'text-error' : 'text-primary'}`}
-                    >
-                      {formatNumber(product.price)} ₪
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={() =>
-                        setEditForm({
-                          id: product.id,
-                          name: product.name,
-                          scientific: product.scientific || '',
-                          sku: product.sku || '',
-                          barcode: product.barcode || '',
-                          category: product.category || 'أدوية عامة (OTC)',
-                          shelf: product.shelf || '',
-                          rx: product.rx,
-                          price: product.price,
-                          cost: product.cost ?? '',
-                          pack_strips: product.pack_strips || '',
-                          pack_pills: product.pack_pills || '',
-                          supplier: product.supplier || '',
-                          low_stock_threshold: product.low_stock_threshold || 2,
-                        })
-                      }
-                      className="h-8 px-3 rounded-lg font-label-sm text-label-sm flex items-center gap-1 active:scale-95 transition-transform bg-surface-container text-on-surface-variant font-semibold"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">edit</span>تعديل
-                    </button>
-                    <button
-                      onClick={() => setDetail(product)}
-                      className="px-3 h-8 rounded-lg bg-primary text-on-primary font-label-sm text-label-sm font-bold flex items-center gap-1 active:scale-95 transition-transform shadow-sm"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">layers</span>الدفعات
-                    </button>
-                  </div>
+                <div className="grid grid-cols-2 gap-space-xs">
+                  <button
+                    onClick={() =>
+                      setEditForm({
+                        id: product.id,
+                        name: product.name,
+                        scientific: product.scientific || '',
+                        sku: product.sku || '',
+                        barcode: product.barcode || '',
+                        category: product.category || 'أدوية عامة (OTC)',
+                        shelf: product.shelf || '',
+                        rx: product.rx,
+                        price: product.price,
+                        cost: product.cost ?? '',
+                        pack_strips: product.pack_strips || '',
+                        pack_pills: product.pack_pills || '',
+                        supplier: product.supplier || '',
+                        low_stock_threshold: product.low_stock_threshold || 2,
+                      })
+                    }
+                    className="order-last min-h-[2.75rem] px-3 rounded-lg text-label-lg flex items-center justify-center gap-1.5 active:scale-95 transition-transform bg-surface-container text-on-surface"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">edit</span>تعديل
+                  </button>
+                  <button
+                    onClick={() => setDetail(product)}
+                    className="min-h-[2.75rem] px-3 rounded-lg bg-primary/10 text-primary text-label-lg flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">inventory_2</span>
+                    الكميات
+                  </button>
                 </div>
               </article>
             )
           })}
         </section>
       )}
-      <button
-        onClick={openAdd}
-        className="md:hidden fixed bottom-24 left-4 z-40 w-14 h-14 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg active:scale-90 transition-transform"
-        aria-label="إضافة صنف"
-      >
-        <span className="material-symbols-outlined text-[26px]">add</span>
-      </button>
       <Modal
         open={addOpen}
         onClose={() => setAddOpen(false)}
-        title="إضافة منتج صيدلاني جديد"
-        subtitle="تسجيل بيانات الصنف والباركود والدفعة"
+        title="إضافة صنف جديد"
+        subtitle="الخانات التي عليها * مطلوبة"
         icon="add_box"
         iconClass="bg-primary/10 text-primary"
         footer={
@@ -784,20 +722,20 @@ export default function Inventory() {
               onClick={saveProduct}
               className="flex-1 h-12 rounded-xl bg-primary text-on-primary font-label-lg text-label-lg font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all"
             >
-              <span className="material-symbols-outlined text-[18px]">check</span>حفظ وإدراج الصنف
+              <span className="material-symbols-outlined text-[18px]">check</span>حفظ الصنف
             </button>
           </>
         }
       >
         <form onSubmit={saveProduct} className="flex flex-col gap-space-sm">
           <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-              اسم الدواء الأساسي (إنجليزي) *
+            <label className="text-label-md font-semibold text-on-surface">
+              اسم الدواء بالإنجليزي *
             </label>
             <input
               dir="ltr"
               className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md text-left focus:outline-none focus:ring-2 focus:ring-primary/20"
-              placeholder="e.g. Panadol Extra 650mg"
+              placeholder="Panadol Extra 650mg"
               value={form.name}
               onChange={(e) =>
                 setForm({
@@ -807,11 +745,11 @@ export default function Inventory() {
               }
             />
             <span className="font-body-sm text-body-sm text-on-surface-variant">
-              هذا الاسم هو الأساسي ويظهر في كل الشاشات.
+              يظهر هذا الاسم في كل الشاشات.
             </span>
           </div>
           <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
+            <label className="text-label-md font-semibold text-on-surface">
               الاسم بالعربية (اختياري)
             </label>
             <input
@@ -828,14 +766,12 @@ export default function Inventory() {
           </div>
           <div className="grid grid-cols-2 gap-space-sm">
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                الباركود (يمكن مسحه بالكاميرا)
-              </label>
+              <label className="text-label-md font-semibold text-on-surface">الباركود</label>
               <div className="relative flex items-center gap-1">
                 <input
                   className="w-full h-11 pr-3 pl-10 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
                   dir="ltr"
-                  placeholder="امسح أو اكتب 6281..."
+                  placeholder="6281002938001"
                   value={stripArabic(form.barcode)}
                   onChange={(e) =>
                     setForm({
@@ -858,9 +794,7 @@ export default function Inventory() {
               </div>
             </div>
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                التصنيف
-              </label>
+              <label className="text-label-md font-semibold text-on-surface">التصنيف</label>
               <select
                 className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
                 value={form.category}
@@ -881,8 +815,8 @@ export default function Inventory() {
           </div>
           <div className="grid grid-cols-2 gap-space-sm">
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                سعر الشراء (التكلفة) *
+              <label className="text-label-md font-semibold text-on-surface">
+                سعر الشراء للعلبة (₪) *
               </label>
               <input
                 className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -898,8 +832,8 @@ export default function Inventory() {
               />
             </div>
             <div className="flex flex-col gap-1">
-              <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                سعر البيع *
+              <label className="text-label-md font-semibold text-on-surface">
+                سعر البيع للعلبة (₪) *
               </label>
               <input
                 className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -915,17 +849,47 @@ export default function Inventory() {
               />
             </div>
           </div>
+          <div className="grid grid-cols-2 gap-space-sm">
+            <div className="flex flex-col gap-1">
+              <label className="text-label-md text-on-surface">الكمية (علبة) *</label>
+              <input
+                className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
+                type="number"
+                placeholder="50"
+                value={batchForm.quantity}
+                onChange={(e) =>
+                  setBatchForm({
+                    ...batchForm,
+                    quantity: e.target.value,
+                  })
+                }
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-label-md text-on-surface">تاريخ الانتهاء</label>
+              <input
+                className="w-full h-11 px-2 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
+                type="date"
+                value={batchForm.expiry_date}
+                onChange={(e) =>
+                  setBatchForm({
+                    ...batchForm,
+                    expiry_date: e.target.value,
+                  })
+                }
+              />
+            </div>
+          </div>
+          <ExpiryHint date={batchForm.expiry_date} />
           <div className="p-space-sm rounded-xl bg-surface-container-low flex flex-col gap-space-xs">
             <span className="font-label-md text-label-md font-bold text-primary">
-              بيانات العبوة (اختياري — للبيع بالمفرق)
+              للبيع بالشريط أو الحبة (اختياري)
             </span>
             <div className="grid grid-cols-2 gap-space-xs">
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm text-on-surface-variant">
-                  عدد الأشرطة في العلبة
-                </label>
+                <label className="text-label-md text-on-surface">عدد الأشرطة</label>
                 <input
-                  className="w-full h-10 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
+                  className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
                   type="number"
                   min="0"
                   placeholder="2"
@@ -939,11 +903,9 @@ export default function Inventory() {
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm text-on-surface-variant">
-                  إجمالي الحبات في العلبة
-                </label>
+                <label className="text-label-md text-on-surface">عدد كل الحبات</label>
                 <input
-                  className="w-full h-10 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
+                  className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
                   type="number"
                   min="0"
                   placeholder="20"
@@ -963,7 +925,7 @@ export default function Inventory() {
                 const pills = Number(form.pack_pills)
 
                 if (form.pack_strips === '' && form.pack_pills === '') {
-                  return 'اتركهما فارغين إن كان الصنف لا يُباع بالمفرق.'
+                  return 'اتركهما فارغين إذا كان الصنف يُباع بالعلبة فقط.'
                 }
 
                 if (strips >= 1 && pills > 0 && pills % strips === 0) {
@@ -974,275 +936,129 @@ export default function Inventory() {
                   return 'إجمالي الحبات يجب أن يقبل القسمة على عدد الأشرطة (مثال: 20 ÷ 2).'
                 }
 
-                return 'أدخل رقمين صحيحين مفيدين معاً.'
+                return 'اكتب الرقمين معاً.'
               })()}
             </span>
           </div>
-          <div className="flex flex-col gap-1">
-            <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-              المورد / جهة التوريد
-            </label>
-            <SupplierPicker
-              value={form.supplier}
-              suppliers={suppliers}
-              onPick={(supplier) =>
-                setForm({
-                  ...form,
-                  supplier,
-                })
-              }
-            />
-          </div>
-          <div className="p-space-sm rounded-xl bg-surface-container-low flex flex-col gap-space-xs">
-            <span className="font-label-md text-label-md font-bold text-primary">
-              بيانات الدفعة الأولى (Batch Info)
-            </span>
-            <div className="grid grid-cols-2 gap-space-xs">
+
+          <details className="rounded-xl bg-surface-container-low group">
+            <summary className="min-h-[3rem] px-space-sm flex items-center justify-between gap-space-sm cursor-pointer list-none text-label-lg text-on-surface">
+              تفاصيل أخرى: المورد، الرف، رقم الدفعة
+              <span className="material-symbols-outlined text-[22px] shrink-0 group-open:rotate-180">
+                expand_more
+              </span>
+            </summary>
+            <div className="p-space-sm pt-0 flex flex-col gap-space-sm">
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm text-on-surface-variant">
-                  رقم الدفعة / التشغيلة
-                </label>
-                <input
-                  className="w-full h-10 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
-                  placeholder="BN-2026-01"
-                  value={batchForm.batch_number}
-                  onChange={(e) =>
-                    setBatchForm({
-                      ...batchForm,
-                      batch_number: e.target.value,
+                <label className="text-label-md font-semibold text-on-surface">المورد</label>
+                <SupplierPicker
+                  value={form.supplier}
+                  suppliers={suppliers}
+                  onPick={(supplier) =>
+                    setForm({
+                      ...form,
+                      supplier,
                     })
                   }
                 />
               </div>
-              <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm text-on-surface-variant">
-                  تاريخ الانتهاء
-                </label>
-                <input
-                  className="w-full h-10 px-2 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
-                  type="date"
-                  value={batchForm.expiry_date}
-                  onChange={(e) =>
-                    setBatchForm({
-                      ...batchForm,
-                      expiry_date: e.target.value,
-                    })
-                  }
-                />
-              </div>
-            </div>
-            <ExpiryHint date={batchForm.expiry_date} />
-            <div className="grid grid-cols-2 gap-space-xs">
-              <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm text-on-surface-variant">
-                  الكمية المدخلة *
-                </label>
-                <input
-                  className="w-full h-10 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
-                  type="number"
-                  placeholder="50"
-                  value={batchForm.quantity}
-                  onChange={(e) =>
-                    setBatchForm({
-                      ...batchForm,
-                      quantity: e.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm text-on-surface-variant">
-                  مكان التخزين (الرف)
-                </label>
-                <input
-                  className="w-full h-10 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
-                  placeholder="رف B-02"
-                  value={batchForm.shelf}
-                  onChange={(e) =>
-                    setBatchForm({
-                      ...batchForm,
-                      shelf: e.target.value,
-                    })
-                  }
-                />
+              <div className="grid grid-cols-2 gap-space-xs">
+                <div className="flex flex-col gap-1">
+                  <label className="text-label-md text-on-surface">الرف</label>
+                  <input
+                    className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
+                    placeholder="B-02"
+                    value={batchForm.shelf}
+                    onChange={(e) =>
+                      setBatchForm({
+                        ...batchForm,
+                        shelf: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-label-md text-on-surface">رقم الدفعة</label>
+                  <input
+                    className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
+                    placeholder="BN-2026-01"
+                    value={batchForm.batch_number}
+                    onChange={(e) =>
+                      setBatchForm({
+                        ...batchForm,
+                        batch_number: e.target.value,
+                      })
+                    }
+                  />
+                </div>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-space-xs">
-              <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm text-on-surface-variant">
-                  سعر شراء الدفعة (للعلبة — اختياري)
-                </label>
-                <input
-                  className="w-full h-10 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder="أدخل التكلفة الجديدة إن اختلفت"
-                  value={batchForm.cost_per_unit}
-                  onChange={(e) =>
-                    setBatchForm({
-                      ...batchForm,
-                      cost_per_unit: e.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm text-on-surface-variant">
-                  سعر بيع الدفعة (للعلبة — اختياري)
-                </label>
-                <input
-                  className="w-full h-10 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder="أدخل السعر الجديد إن اختلف"
-                  value={batchForm.price_per_unit}
-                  onChange={(e) =>
-                    setBatchForm({
-                      ...batchForm,
-                      price_per_unit: e.target.value,
-                    })
-                  }
-                />
-              </div>
-            </div>
-            <span className="font-label-sm text-label-sm text-on-surface-variant">
-              يُستخدم في حساب أرباح البيع من هذه الدفعة؛ إن تُرك فارغاً تُؤخذ التكلفة العامة للصنف.
-            </span>
-          </div>
+          </details>
         </form>
       </Modal>
       <Modal
         open={!!detail}
         onClose={() => setDetail(null)}
         title={detail ? detail.name : ''}
-        subtitle={detail ? `${detail.category} • ${detail.sku || 'SKU غير محدد'}` : ''}
+        subtitle={detail ? [detail.scientific, detail.category].filter(Boolean).join(' · ') : ''}
         icon="medical_services"
       >
         {detail && (
           <div className="flex flex-col gap-space-md">
-            <div className="flex items-center gap-space-sm p-space-sm rounded-xl bg-surface-container-low">
-              <div className="w-14 h-14 rounded-lg bg-surface-container-lowest flex items-center justify-center text-primary shrink-0">
-                <span className="material-symbols-outlined text-[28px]">
-                  {categoryIcon(detail.category)}
-                </span>
-              </div>
-              <div className="flex flex-col flex-1 min-w-0">
-                <span className="font-label-lg text-label-lg font-bold text-on-surface">
-                  {detail.name}
-                </span>
-                <span
-                  className="font-label-sm text-label-sm text-on-surface-variant truncate"
-                  dir="ltr"
-                >
-                  {detail.scientific || ''}
-                </span>
-                <span className="font-label-sm text-label-sm text-secondary font-medium mt-0.5">
-                  {detail.rx ? 'النوع: دواء مقيد بوصفة (Rx)' : 'النوع: دواء عام (OTC)'}
-                </span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant mt-0.5 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[14px]">local_shipping</span>
-                  {detail.supplier ? `المورد: ${detail.supplier}` : 'المصدر: مجهول'}
-                </span>
-              </div>
-            </div>
             <div className="grid grid-cols-3 gap-space-xs">
-              <div className="p-space-xs rounded-xl bg-surface-container-low flex flex-col items-center text-center">
-                <span className="font-label-sm text-label-sm text-on-surface-variant">
-                  تكلفة الشراء
-                </span>
-                <span className="font-label-lg text-label-lg font-bold text-on-surface mt-1">
-                  {formatNumber(detail.cost || detail.price * 0.6)}
-                </span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant">للعلبة</span>
-              </div>
-              <div className="p-space-xs rounded-xl bg-surface-container-low flex flex-col items-center text-center">
-                <span className="font-label-sm text-label-sm text-on-surface-variant">
-                  سعر البيع
-                </span>
-                <span className="font-label-lg text-label-lg font-bold text-primary mt-1">
-                  {formatNumber(detail.price)}
-                </span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant">
-                  للعلبة (بدون ضرائب)
-                </span>
-              </div>
-              <div className="p-space-xs rounded-xl bg-secondary-container/40 flex flex-col items-center text-center">
-                <span className="font-label-sm text-label-sm text-on-secondary-container">
-                  هامش الربح
-                </span>
-                <span className="font-label-lg text-label-lg font-bold text-secondary mt-1">
-                  {formatNumber((detail.price || 0) - (detail.cost || (detail.price || 0) * 0.6))}
-                </span>
-                <span className="font-label-sm text-label-sm text-secondary font-semibold">
-                  صافي
-                </span>
-              </div>
-            </div>
-            {(() => {
-              const strips = Number(detail.pack_strips || 0)
-              const pills = Number(detail.pack_pills || 0)
-
-              if (strips >= 1 && pills > 0 && pills % strips === 0) {
-                return (
-                  <div className="p-space-sm rounded-xl bg-secondary-container/40 flex items-center justify-between">
-                    <span className="font-label-md text-label-md text-on-secondary-container">
-                      البيع بالمفرق (شريط / حبة)
-                    </span>
-                    <span className="font-label-sm text-label-sm font-bold text-secondary">
-                      {strips} شريط × {pills / strips} حبة = {pills} حبة بالعلبة
-                    </span>
-                  </div>
-                )
-              }
-
-              return (
-                <div className="p-space-sm rounded-xl bg-surface-container-low flex items-center justify-between">
-                  <span className="font-label-md text-label-md text-on-surface-variant">
-                    البيع بالمفرق (شريط / حبة)
-                  </span>
-                  <span className="font-label-sm text-label-sm font-semibold text-on-surface-variant">
-                    غير مفعّل — يُباع بالعلبة فقط
-                  </span>
+              {[
+                {
+                  label: 'سعر الشراء',
+                  value: detail.cost > 0 ? `${formatNumber(detail.cost)} ₪` : 'غير محدد',
+                },
+                { label: 'سعر البيع', value: `${formatNumber(detail.price)} ₪` },
+                {
+                  label: 'ربح العلبة',
+                  value:
+                    detail.cost > 0 ? `${formatNumber(detail.price - detail.cost)} ₪` : 'غير محدد',
+                },
+              ].map((item) => (
+                <div
+                  className="p-space-xs rounded-xl bg-surface-container-low flex flex-col items-center text-center min-w-0"
+                  key={item.label}
+                >
+                  <span className="text-label-md text-on-surface-variant">{item.label}</span>
+                  <span className="text-label-lg font-bold text-on-surface">{item.value}</span>
                 </div>
-              )
-            })()}
+              ))}
+            </div>
+            <p className="text-body-sm text-on-surface-variant">
+              {[
+                hasSubUnits(detail)
+                  ? `العلبة ${detail.pack_strips} شريط، ${detail.pack_pills} حبة`
+                  : 'يُباع بالعلبة فقط',
+                detail.supplier && `المورد: ${detail.supplier}`,
+                detail.rx && 'يحتاج وصفة',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
             <div className="flex flex-col gap-space-xs">
               <div className="flex items-center justify-between">
                 <span className="font-label-lg text-label-lg font-bold text-on-surface">
-                  سجل الدفعات
+                  الكميات الموجودة
                 </span>
                 <span className="font-label-sm text-label-sm text-on-surface-variant">
-                  إجمالي الكمية: {formatNumber(_56.reduce((sum, b) => sum + b.quantity, 0))} علبة
+                  المجموع: {formatNumber(_56.reduce((sum, b) => sum + b.quantity, 0))} علبة
                 </span>
               </div>
               {_56.length === 0 && (
                 <p className="font-body-sm text-body-sm text-on-surface-variant bg-surface-container-low rounded-lg p-space-sm">
-                  لا توجد دفعات مسجلة بعد.
+                  لا توجد كمية مسجلة بعد. أضفها من الأسفل.
                 </p>
               )}
               {(() => {
-                const oldest = _56.reduce(
-                  (min, b) => (b.received_at && b.received_at < min ? b.received_at : min),
-                  '9999-12-31',
-                )
-
-                const newest = _56.reduce(
-                  (max, b) => (b.received_at && b.received_at > max ? b.received_at : max),
-                  '',
-                )
-
-                const hasSeveral = _56.length > 1
-
                 return _56.map((batch) => {
                   const expiry = expiryStatus(batch.expiry_date)
 
                   const hasOwnCost =
                     Number.isFinite(Number(batch.cost_per_unit)) && Number(batch.cost_per_unit) > 0
 
-                  const isOldest = hasSeveral && !!batch.received_at && batch.received_at === oldest
-                  const isNewest = hasSeveral && !!batch.received_at && batch.received_at === newest
                   const cost = Number(hasOwnCost ? batch.cost_per_unit : detail?.cost || 0)
 
                   return (
@@ -1258,27 +1074,12 @@ export default function Inventory() {
                           <span className="font-label-md text-label-md font-bold text-on-surface truncate">
                             {batch.batch_number}
                           </span>
-                          {isOldest && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-surface-container-highest text-on-surface-variant font-label-sm text-label-sm font-bold shrink-0">
-                              المخزون السابق
-                            </span>
-                          )}
-                          {isNewest && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-primary/10 text-primary font-label-sm text-label-sm font-bold shrink-0">
-                              وصول جديد
-                            </span>
-                          )}
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <span
-                            className={`px-2 py-0.5 rounded-md font-label-sm text-label-sm font-bold ${expiry.tone === 'error' ? 'bg-error-container text-on-error-container' : 'bg-secondary-container text-on-secondary-container'}`}
-                          >
-                            {formatNumber(batch.quantity)} علبة
-                          </span>
-                          <label className="relative">
+                          <label className="flex items-center gap-1.5 text-label-md text-on-surface-variant">
                             <input
                               type="number"
-                              className="w-14 h-7 px-1 rounded-md bg-surface-container-lowest text-on-surface font-label-sm text-label-sm text-center focus:outline-none focus:ring-2 focus:ring-primary/20"
+                              className="w-20 h-10 px-1 rounded-lg bg-surface-container-lowest text-on-surface text-body-lg font-bold text-center"
                               defaultValue={batch.quantity}
                               min="0"
                               onBlur={(e) => {
@@ -1300,13 +1101,11 @@ export default function Inventory() {
                               }}
                               aria-label="تحديث كمية الدفعة"
                             />
-                            <span className="material-symbols-outlined text-[14px] text-outline absolute -left-6 top-1/2 -translate-y-1/2">
-                              fact_check
-                            </span>
+                            علبة
                           </label>
                         </div>
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="flex flex-wrap gap-x-space-md gap-y-1">
                         <span className="flex items-center gap-1.5 text-on-surface-variant font-label-sm text-label-sm">
                           <span className="material-symbols-outlined text-[16px]">
                             event_available
@@ -1315,10 +1114,10 @@ export default function Inventory() {
                         </span>
                         <span className="flex items-center gap-1.5 text-on-surface-variant font-label-sm text-label-sm">
                           <span className="material-symbols-outlined text-[16px]">shelves</span>
-                          الموقع: {batch.shelf || 'غير محدد'}
+                          الرف: {batch.shelf || 'غير محدد'}
                         </span>
                       </div>
-                      <span className="flex items-center gap-1.5 font-label-sm text-label-sm">
+                      <span className="flex flex-wrap items-center gap-1.5 text-label-md">
                         <span className="material-symbols-outlined text-[16px] text-primary">
                           payments
                         </span>
@@ -1331,18 +1130,18 @@ export default function Inventory() {
                           </span>
                         ) : (
                           <span className="text-on-surface-variant">
-                            غير محدد — تُؤخذ التكلفة العامة للصنف
+                            غير محدد، يُحسب بسعر شراء الصنف
                           </span>
                         )}
                         {hasOwnCost && Number(batch.cost_per_unit) !== Number(detail?.cost) && (
                           <span className="px-1.5 py-0.5 rounded-md bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold">
-                            يخص هذه الدفعة
+                            لهذه الدفعة فقط
                           </span>
                         )}
                       </span>
                       {Number.isFinite(Number(batch.price_per_unit)) &&
                       Number(batch.price_per_unit) > 0 ? (
-                        <span className="flex items-center gap-1.5 font-label-sm text-label-sm">
+                        <span className="flex flex-wrap items-center gap-1.5 text-label-md">
                           <span className="material-symbols-outlined text-[16px] text-primary">
                             sell
                           </span>
@@ -1354,7 +1153,7 @@ export default function Inventory() {
                           </span>
                           {Number(batch.price_per_unit) !== Number(detail?.price) && (
                             <span className="px-1.5 py-0.5 rounded-md bg-secondary-container text-on-secondary-container font-label-sm text-label-sm font-bold">
-                              سعر خاص بهذه الدفعة
+                              لهذه الدفعة فقط
                             </span>
                           )}
                         </span>
@@ -1369,15 +1168,77 @@ export default function Inventory() {
               className="p-space-sm rounded-xl bg-surface-container-low flex flex-col gap-space-xs"
             >
               <span className="font-label-md text-label-md font-bold text-primary">
-                استلام كمية جديدة (دفعة جديدة)
+                إضافة كمية جديدة
               </span>
-              <div className="grid grid-cols-2 gap-space-xs">
+              <div className="grid grid-cols-2 gap-space-sm items-end">
                 <div className="flex flex-col gap-1">
-                  <label className="font-label-sm text-label-sm text-on-surface-variant">
-                    رقم الدفعة / التشغيلة
-                  </label>
+                  <label className="text-label-md text-on-surface">الكمية (علبة) *</label>
                   <input
-                    className="w-full h-10 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
+                    className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
+                    type="number"
+                    min="1"
+                    placeholder="50"
+                    value={newBatch.quantity}
+                    onChange={(e) =>
+                      setNewBatch({
+                        ...newBatch,
+                        quantity: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-label-md text-on-surface">تاريخ الانتهاء</label>
+                  <input
+                    className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
+                    type="date"
+                    value={newBatch.expiry_date}
+                    onChange={(e) =>
+                      setNewBatch({
+                        ...newBatch,
+                        expiry_date: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-label-md text-on-surface">سعر الشراء للعلبة</label>
+                  <input
+                    className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder={detail.cost > 0 ? String(detail.cost) : '0.00'}
+                    value={newBatch.cost_per_unit}
+                    onChange={(e) =>
+                      setNewBatch({
+                        ...newBatch,
+                        cost_per_unit: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-label-md text-on-surface">سعر البيع للعلبة</label>
+                  <input
+                    className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder={String(detail.price)}
+                    value={newBatch.price_per_unit}
+                    onChange={(e) =>
+                      setNewBatch({
+                        ...newBatch,
+                        price_per_unit: e.target.value,
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-label-md text-on-surface">رقم الدفعة</label>
+                  <input
+                    className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
                     placeholder="BN-2026-02"
                     value={newBatch.batch_number}
                     onChange={(e) =>
@@ -1389,89 +1250,10 @@ export default function Inventory() {
                   />
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="font-label-sm text-label-sm text-on-surface-variant">
-                    تاريخ انتهاء الدفعة الجديدة
-                  </label>
+                  <label className="text-label-md text-on-surface">الرف</label>
                   <input
-                    className="w-full h-10 px-2 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
-                    type="date"
-                    value={newBatch.expiry_date}
-                    onChange={(e) =>
-                      setNewBatch({
-                        ...newBatch,
-                        expiry_date: e.target.value,
-                      })
-                    }
-                  />
-                </div>
-              </div>
-              <ExpiryHint date={newBatch.expiry_date} />
-              <div className="grid grid-cols-2 gap-space-xs">
-                <div className="flex flex-col gap-1">
-                  <label className="font-label-sm text-label-sm text-on-surface-variant">
-                    الكمية الجديدة المضافة (علبة)
-                  </label>
-                  <input
-                    className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface font-body-lg text-body-lg font-bold focus:outline-none focus:ring-2 focus:ring-primary/20"
-                    type="number"
-                    min="1"
-                    placeholder="مثال: 50"
-                    value={newBatch.quantity}
-                    onChange={(e) =>
-                      setNewBatch({
-                        ...newBatch,
-                        quantity: e.target.value,
-                      })
-                    }
-                  />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="font-label-sm text-label-sm text-on-surface-variant">
-                    سعر شراء الدفعة (للعلبة)
-                  </label>
-                  <input
-                    className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface font-body-lg text-body-lg font-bold focus:outline-none focus:ring-2 focus:ring-primary/20"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="مثال: 12.50"
-                    value={newBatch.cost_per_unit}
-                    onChange={(e) =>
-                      setNewBatch({
-                        ...newBatch,
-                        cost_per_unit: e.target.value,
-                      })
-                    }
-                  />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <label className="font-label-sm text-label-sm text-on-surface-variant">
-                    سعر بيع الدفعة الجديد (للعلبة)
-                  </label>
-                  <input
-                    className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface font-body-lg text-body-lg font-bold focus:outline-none focus:ring-2 focus:ring-secondary/20"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="مثال: 20.00"
-                    value={newBatch.price_per_unit}
-                    onChange={(e) =>
-                      setNewBatch({
-                        ...newBatch,
-                        price_per_unit: e.target.value,
-                      })
-                    }
-                  />
-                </div>
-              </div>
-              <div className="flex items-end gap-2">
-                <div className="flex flex-col gap-1 flex-1">
-                  <label className="font-label-sm text-label-sm text-on-surface-variant">
-                    مكان التخزين (الرف)
-                  </label>
-                  <input
-                    className="w-full h-10 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
-                    placeholder={detail?.shelf || 'رف B-02'}
+                    className="w-full h-11 px-3 rounded-lg bg-surface-container-lowest text-on-surface text-body-md"
+                    placeholder={detail.shelf || 'B-02'}
                     value={newBatch.shelf}
                     onChange={(e) =>
                       setNewBatch({
@@ -1481,19 +1263,17 @@ export default function Inventory() {
                     }
                   />
                 </div>
-                <button
-                  type="submit"
-                  className="h-10 px-5 rounded-lg bg-primary text-on-primary font-label-md text-label-md font-bold flex items-center justify-center gap-1 active:scale-[0.98] transition-transform"
-                >
-                  <span className="material-symbols-outlined text-[18px]">add_box</span>تأكيد
-                  الإضافة
-                </button>
               </div>
-              <span className="font-label-sm text-label-sm text-on-surface-variant">
-                يُسجَّل وصول جديد كدفعة مستقلة تُعرض بجانب المخزون السابق، وتتاح عند البيع لاختيار
-                البيع منها أو من الدفعات القديمة. إن تُرك سعر الشراء فارغاً تُؤخذ التكلفة العامة
-                للصنف، وكذلك سعر البيع يُؤخذ من سعر الصنف إلا إذا حدّدت له سعراً خاصاً بهذه الدفعة.
+              <ExpiryHint date={newBatch.expiry_date} />
+              <span className="text-body-sm text-on-surface-variant">
+                إذا تركت الأسعار فارغة تبقى أسعار الصنف كما هي.
               </span>
+              <button
+                type="submit"
+                className="h-12 rounded-xl bg-primary text-on-primary text-label-lg flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform"
+              >
+                <span className="material-symbols-outlined text-[20px]">add</span>إضافة الكمية
+              </button>
             </form>
           </div>
         )}
@@ -1526,8 +1306,8 @@ export default function Inventory() {
           <div className="flex flex-col gap-space-sm">
             <div className="grid grid-cols-2 gap-space-sm">
               <div className="flex flex-col gap-1 col-span-2">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  اسم الدواء الأساسي (إنجليزي) *
+                <label className="text-label-md font-semibold text-on-surface">
+                  اسم الدواء بالإنجليزي *
                 </label>
                 <input
                   dir="ltr"
@@ -1541,11 +1321,11 @@ export default function Inventory() {
                   }
                 />
                 <span className="font-body-sm text-body-sm text-on-surface-variant">
-                  هذا الاسم هو الأساسي ويظهر في كل الشاشات.
+                  يظهر هذا الاسم في كل الشاشات.
                 </span>
               </div>
               <div className="flex flex-col gap-1 col-span-2">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
+                <label className="text-label-md font-semibold text-on-surface">
                   الاسم بالعربية (اختياري)
                 </label>
                 <input
@@ -1560,9 +1340,7 @@ export default function Inventory() {
                 />
               </div>
               <div className="flex flex-col gap-1 col-span-2">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  الباركود
-                </label>
+                <label className="text-label-md font-semibold text-on-surface">الباركود</label>
                 <div className="relative flex items-center gap-1">
                   <input
                     className="w-full h-11 pr-3 pl-10 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -1589,9 +1367,7 @@ export default function Inventory() {
                 </div>
               </div>
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  التصنيف
-                </label>
+                <label className="text-label-md font-semibold text-on-surface">التصنيف</label>
                 <select
                   className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
                   value={editForm.category}
@@ -1603,7 +1379,10 @@ export default function Inventory() {
                     })
                   }
                 >
-                  {CATEGORIES.map((c) => (
+                  {(CATEGORIES.includes(editForm.category)
+                    ? CATEGORIES
+                    : [editForm.category, ...CATEGORIES]
+                  ).map((c) => (
                     <option value={c} key={c}>
                       {c}
                     </option>
@@ -1611,9 +1390,7 @@ export default function Inventory() {
                 </select>
               </div>
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  الرمز / SKU
-                </label>
+                <label className="text-label-md font-semibold text-on-surface">الكود</label>
                 <input
                   className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 text-left"
                   dir="ltr"
@@ -1627,9 +1404,9 @@ export default function Inventory() {
                 />
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-space-sm">
+            <div className="grid grid-cols-3 gap-space-sm items-end">
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
+                <label className="text-label-md font-semibold text-on-surface">
                   سعر الشراء (₪)
                 </label>
                 <input
@@ -1646,9 +1423,7 @@ export default function Inventory() {
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  سعر البيع (₪)
-                </label>
+                <label className="text-label-md font-semibold text-on-surface">سعر البيع (₪)</label>
                 <input
                   className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
                   type="number"
@@ -1663,9 +1438,7 @@ export default function Inventory() {
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  حد التنبيه
-                </label>
+                <label className="text-label-md font-semibold text-on-surface">التنبيه عند</label>
                 <input
                   className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
                   type="number"
@@ -1682,13 +1455,11 @@ export default function Inventory() {
             </div>
             <div className="p-space-sm rounded-xl bg-surface-container-low flex flex-col gap-space-xs">
               <span className="font-label-md text-label-md font-bold text-primary">
-                بيانات العبوة (اختياري — للبيع بالمفرق)
+                للبيع بالشريط أو الحبة (اختياري)
               </span>
               <div className="grid grid-cols-2 gap-space-xs">
                 <div className="flex flex-col gap-1">
-                  <label className="font-label-sm text-label-sm text-on-surface-variant">
-                    عدد الأشرطة في العلبة
-                  </label>
+                  <label className="text-label-md text-on-surface">عدد الأشرطة</label>
                   <input
                     className="w-full h-10 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
                     type="number"
@@ -1704,9 +1475,7 @@ export default function Inventory() {
                   />
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="font-label-sm text-label-sm text-on-surface-variant">
-                    إجمالي الحبات في العلبة
-                  </label>
+                  <label className="text-label-md text-on-surface">عدد كل الحبات</label>
                   <input
                     className="w-full h-10 px-2.5 rounded-lg bg-surface-container-lowest text-on-surface font-body-sm text-body-sm focus:outline-none"
                     type="number"
@@ -1725,9 +1494,7 @@ export default function Inventory() {
             </div>
             <div className="grid grid-cols-2 gap-space-sm">
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  المورد / جهة التوريد
-                </label>
+                <label className="text-label-md font-semibold text-on-surface">المورد</label>
                 <SupplierPicker
                   value={editForm.supplier || ''}
                   suppliers={suppliers}
@@ -1740,9 +1507,7 @@ export default function Inventory() {
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  مواقع التخزين (الرف)
-                </label>
+                <label className="text-label-md font-semibold text-on-surface">الرف</label>
                 <input
                   className="w-full h-11 px-3 rounded-lg bg-surface-container-low text-on-surface font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20"
                   placeholder="رف B-02"
@@ -1756,8 +1521,8 @@ export default function Inventory() {
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  نوع الصنف
+                <label className="text-label-md font-semibold text-on-surface">
+                  هل يحتاج وصفة؟
                 </label>
                 <div className="grid grid-cols-2 gap-1">
                   <button
@@ -1770,7 +1535,7 @@ export default function Inventory() {
                     }
                     className={`h-11 rounded-lg font-label-md text-label-md font-semibold transition-all ${editForm.rx ? 'bg-surface-container text-on-surface-variant' : 'bg-primary text-on-primary'}`}
                   >
-                    عام (OTC)
+                    لا
                   </button>
                   <button
                     type="button"
@@ -1782,7 +1547,7 @@ export default function Inventory() {
                     }
                     className={`h-11 rounded-lg font-label-md text-label-md font-semibold transition-all ${editForm.rx ? 'bg-error text-on-error' : 'bg-surface-container text-on-surface-variant'}`}
                   >
-                    بوصفة (Rx)
+                    نعم
                   </button>
                 </div>
               </div>
@@ -1794,7 +1559,6 @@ export default function Inventory() {
         open={qtyChange !== null}
         onClose={() => setQtyChange(null)}
         title="تأكيد تعديل الكمية"
-        subtitle="خطوة تأكيدية قبل تعديل كمية الدفعة"
         icon="fact_check"
         iconClass="bg-secondary-container/30 text-secondary"
         footer={
@@ -1809,7 +1573,7 @@ export default function Inventory() {
               onClick={confirmQuantityChange}
               className="flex-1 h-12 rounded-xl bg-error text-on-error font-label-lg text-label-lg font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition-all"
             >
-              <span className="material-symbols-outlined text-[18px]">check</span>نعم، متأكد
+              <span className="material-symbols-outlined text-[18px]">check</span>تعديل الكمية
             </button>
           </>
         }
@@ -1820,9 +1584,8 @@ export default function Inventory() {
               info
             </span>
             <p className="font-body-sm text-body-sm text-on-surface-variant">
-              هل أنت متأكد من تعديل هذه الخانة؟ سيتم تغيير كمية الدفعة من{' '}
-              <b dir="ltr">{qtyChange?.oldQty}</b> إلى <b dir="ltr">{qtyChange?.quantity}</b> علبة،
-              وسيُعيد البرنامج حساب المخزون والجرد تلقائياً.
+              ستتغير الكمية من <b dir="ltr">{qtyChange?.oldQty}</b> إلى{' '}
+              <b dir="ltr">{qtyChange?.quantity}</b> علبة.
             </p>
           </div>
         </div>
@@ -1834,7 +1597,7 @@ export default function Inventory() {
           setPin('')
         }}
         title="رمز التعديل"
-        subtitle="هذه العملية تغيّر بيانات مسجلة — أدخل رمز التعديل للمتابعة"
+        subtitle="مطلوب لتغيير بيانات مسجلة"
         icon="lock"
         iconClass="bg-error-container/30 text-error"
         footer={
@@ -1865,7 +1628,7 @@ export default function Inventory() {
           className="flex flex-col gap-space-sm"
         >
           <p className="font-body-sm text-body-sm text-on-surface-variant">
-            أدخل الرمز (٤ أرقام) حتى تستطيع تعديل الكميات والأسعار في المخزون.
+            اكتب رمز التعديل المكوّن من 4 أرقام.
           </p>
           <input
             type="password"
