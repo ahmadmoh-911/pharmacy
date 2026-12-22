@@ -1,5 +1,6 @@
 import { Outlet } from 'react-router-dom'
 import { AutoSync } from '../../hooks/useAutoSync'
+import AndroidAppPrompt from '../AndroidAppPrompt'
 import { ToastProvider } from '../ui/Toast'
 import BottomNav from './BottomNav'
 import ConnectionStatusBanner from './ConnectionStatusBanner'
@@ -16,6 +17,7 @@ export default function AppLayout() {
         <MobileHeader />
         <main className="pt-[116px] md:pt-0 pb-24 md:pb-0">
           <div className="mx-auto w-full max-w-[1440px]">
+            <AndroidAppPrompt />
             <Outlet />
           </div>
         </main>

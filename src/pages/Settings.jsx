@@ -4,8 +4,10 @@ import { Capacitor } from '@capacitor/core'
 import { Directory, Filesystem } from '@capacitor/filesystem'
 import { Share } from '@capacitor/share'
 import { db } from '../db'
+import AndroidInstallModal from '../components/AndroidInstallModal'
 import Modal from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
+import { useApkAvailable } from '../hooks/useApkAvailable'
 import { useCurrentUser } from '../hooks/useCurrentUser'
 
 const CONTACT = {
@@ -27,6 +29,9 @@ function openExternal(url) {
 export default function Settings() {
   const { fullName } = useCurrentUser()
   const { showToast } = useToast()
+
+  const apkAvailable = useApkAvailable()
+  const [installOpen, setInstallOpen] = useState(false)
 
   const prefs = useLiveQuery(() => db.settings.get('preferences'), [], null)
   const darkMode = prefs?.value?.darkMode ?? false
@@ -309,6 +314,29 @@ export default function Settings() {
           </div>
         </div>
       </div>
+
+      {/* Android app */}
+      {apkAvailable && (
+        <div className="flex flex-col gap-space-sm">
+          <div className="flex items-center gap-space-xs px-space-xs">
+            <span className="material-symbols-outlined text-primary text-[20px]">android</span>
+            <span className="font-headline-sm text-headline-sm text-on-surface">تطبيق الأندرويد</span>
+          </div>
+          <div className="bg-surface-container-lowest rounded-3xl p-5 shadow-sm border border-outline-variant/15 flex items-center justify-between gap-space-sm">
+            <span className="font-body-md text-body-md text-on-surface-variant">
+              ثبّت البرنامج كتطبيق على هاتف أو جهاز لوحي أندرويد.
+            </span>
+            <button
+              onClick={() => setInstallOpen(true)}
+              className="bg-primary text-on-primary font-label-lg text-label-lg h-11 px-4 rounded-lg active:scale-95 transition-transform flex items-center gap-1 flex-shrink-0"
+            >
+              <span className="material-symbols-outlined text-[18px]">download</span>
+              <span>تنزيل</span>
+            </button>
+          </div>
+          <AndroidInstallModal open={installOpen} onClose={() => setInstallOpen(false)} />
+        </div>
+      )}
 
       {/* Developer contact */}
       <div className="flex flex-col gap-space-sm">
