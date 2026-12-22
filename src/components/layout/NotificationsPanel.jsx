@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../../db'
-import { expiryStatus } from '../../lib/format'
+import { expiryStatus, formatNumber } from '../../lib/format'
 
 export default function NotificationsPanel({ open, onClose }) {
   const navigate = useNavigate()
@@ -105,7 +105,7 @@ export default function NotificationsPanel({ open, onClose }) {
                   </span>
                   <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
                     {item.stock <= (item.low_stock_threshold ?? 20)
-                      ? `مخزون منخفض: ${item.stock} فقط`
+                      ? `مخزون منخفض: ${formatNumber(item.stock)} فقط`
                       : item.exp?.label || '—'}
                   </span>
                 </span>

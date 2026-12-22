@@ -7,7 +7,6 @@ import { db } from '../db'
 import Modal from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
 import { useCurrentUser } from '../hooks/useCurrentUser'
-import { formatNumber } from '../lib/format'
 
 const CONTACT = {
   name: 'أحمد المصري',
@@ -32,11 +31,6 @@ export default function Settings() {
   const prefs = useLiveQuery(() => db.settings.get('preferences'), [], null)
   const darkMode = prefs?.value?.darkMode ?? false
 
-  const snapshot = useLiveQuery(() => db.computeFinancialSnapshot(), [], null)
-
-  const [resetOpen, setResetOpen] = useState(false)
-  const [pin, setPin] = useState('')
-  const [syncing, setSyncing] = useState(false)
   const [nameOpen, setNameOpen] = useState(false)
   const [nameValue, setNameValue] = useState(fullName)
 
@@ -77,25 +71,6 @@ export default function Settings() {
       document.documentElement.classList.toggle('dark', next)
     }
     showToast('تم تفعيل مظهر الرؤية الليلية', next ? 'الوضع الداكن مفعل الآن.' : 'تم العودة للوضع الفاتح.')
-  }
-
-  const handleSync = () => {
-    if (syncing) return
-    setSyncing(true)
-    setTimeout(() => {
-      setSyncing(false)
-      showToast('تمت مزامنة بيانات الصيدلية بالكامل', 'جميع البيانات محفوظة محلياً على هذا الجهاز.')
-    }, 1200)
-  }
-
-  const confirmReset = () => {
-    if (pin.length < 4) {
-      showToast('رمز خاطئ', 'يرجى إدخال الرمز السري المكون من 4 أرقام للصيدلي المسؤول.', 'warning')
-      return
-    }
-    setResetOpen(false)
-    setPin('')
-    showToast('تم تصفير الدرج بنجاح', 'تم تسجيل تقرير الإغلاق في السجل اليومي وتصفير درج النقدية.')
   }
 
   const fileInputRef = useRef(null)
@@ -227,16 +202,7 @@ export default function Settings() {
             </div>
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-space-xs mt-space-md pt-space-xs bg-surface-container-low/70 p-space-sm rounded-lg">
-          <div className="flex items-center gap-space-xs min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-secondary/15 flex items-center justify-center text-secondary shrink-0">
-              <span className="material-symbols-outlined text-[18px]">access_time_filled</span>
-            </div>
-            <div className="flex flex-col min-w-0">
-              <span className="font-label-sm text-label-sm text-on-surface-variant">الوردية الحالية</span>
-              <span className="font-label-md text-label-md font-semibold text-on-surface truncate">الصباحية (08:00 - 16:00)</span>
-            </div>
-          </div>
+        <div className="mt-space-md pt-space-xs bg-surface-container-low/70 p-space-sm rounded-lg">
           <div className="flex items-center gap-space-xs min-w-0">
             <div className="w-8 h-8 rounded-lg bg-tertiary/15 flex items-center justify-center text-tertiary shrink-0">
               <span className="material-symbols-outlined text-[18px]">cloud_done</span>
@@ -278,55 +244,6 @@ export default function Settings() {
               }`}>
                 <span className="material-symbols-outlined text-[14px]">{darkMode ? 'dark_mode' : 'light_mode'}</span>
               </div>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Security */}
-      <div className="flex flex-col gap-space-sm">
-        <div className="flex items-center gap-space-xs px-space-xs">
-<span className="material-symbols-outlined text-primary text-[20px]">security</span>
-          <span className="font-headline-sm text-headline-sm text-on-surface">الأمان والمزامنة</span>
-        </div>
-        <div className="bg-surface-container-lowest rounded-3xl p-5 shadow-sm border border-outline-variant/15 flex flex-col gap-space-md">
-          {/* 2FA */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-space-sm min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-surface-container flex items-center justify-center text-primary flex-shrink-0">
-                <span className="material-symbols-outlined text-[22px]">phonelink_lock</span>
-              </div>
-              <div className="flex flex-col min-w-0">
-                <span className="font-label-lg text-label-lg text-on-surface">التحقق بخطوتين (2FA)</span>
-                <span className="font-body-sm text-body-sm text-on-surface-variant truncate">رموز الرسائل القصيرة OTP مفعلة</span>
-              </div>
-            </div>
-            <button
-              onClick={() => showToast('تغيير رقم التحقق 2FA', 'سيتم إرسال رمز OTP جديد إلى رقمك المسجل.', 'info')}
-              className="bg-surface-container text-primary font-label-md text-label-md px-3 py-1.5 rounded-lg active:scale-95 transition-transform flex-shrink-0"
-            >
-              تغيير الرقم
-            </button>
-          </div>
-          {/* Sync */}
-          <div className="flex items-center justify-between pt-space-xs">
-            <div className="flex items-center gap-space-sm min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-secondary/15 flex items-center justify-center text-secondary flex-shrink-0">
-                <span className={`material-symbols-outlined text-[22px] ${syncing ? 'animate-spin' : ''}`}>sync</span>
-              </div>
-              <div className="flex flex-col min-w-0">
-                <span className="font-label-lg text-label-lg text-on-surface">المزامنة اليدوية</span>
-                <span className="font-body-sm text-body-sm text-on-surface-variant">
-                  {syncing ? 'جاري مزامنة قواعد البيانات المحلية...' : 'حالة التشغيل: محلي آمن — بدون اشتراك سحابي'}
-                </span>
-              </div>
-            </div>
-            <button
-              onClick={handleSync}
-              disabled={syncing}
-              className="bg-secondary text-on-secondary font-label-md text-label-md px-3 py-1.5 rounded-lg active:scale-95 transition-transform flex items-center gap-1 shadow-xs flex-shrink-0 disabled:opacity-60"
-            >
-              <span>{syncing ? 'جارٍ...' : 'مزامنة الآن'}</span>
             </button>
           </div>
         </div>
@@ -442,80 +359,6 @@ export default function Settings() {
           </span>
         </div>
       </div>
-
-      {/* Reset drawer card */}
-      <div className="relative overflow-hidden bg-error-container/30 rounded-3xl p-5 shadow-sm border border-error/15 transition-all duration-300 hover:shadow-md">
-        <div className="flex items-start gap-space-sm">
-          <div className="w-11 h-11 rounded-xl bg-error text-on-error flex items-center justify-center flex-shrink-0 shadow-sm">
-            <span className="material-symbols-outlined text-[24px]">point_of_sale</span>
-          </div>
-          <div className="flex flex-col flex-1 min-w-0">
-            <div className="flex items-center gap-space-xs">
-              <span className="font-headline-sm text-headline-sm text-on-error-container font-bold">إعادة تعيين الوردية الحالية</span>
-              <span className="bg-error text-on-error font-label-sm text-label-sm px-1.5 py-0.2 rounded font-semibold">حساس</span>
-            </div>
-            <span className="font-body-sm text-body-sm text-on-error-container/90 mt-1">
-              تصفير درج النقدية اليومي وإصدار تقرير الإغلاق المالي (Z-Report). يتطلب هذا الإجراء تأكيد الكود الأمني للصيدلي المسؤول.
-            </span>
-            <button
-              onClick={() => {
-                setPin('')
-                setResetOpen(true)
-              }}
-              className="mt-space-sm w-full bg-error text-on-error font-label-lg text-label-lg py-2.5 rounded-lg active:scale-[0.98] transition-transform flex items-center justify-center gap-space-xs shadow-sm"
-            >
-              <span className="material-symbols-outlined text-[18px]">lock_reset</span>
-              <span>تصفير درج النقدية وإغلاق الوردية</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Security confirmation modal */}
-      <Modal
-        open={resetOpen}
-        onClose={() => setResetOpen(false)}
-        title="إغلاق الوردية"
-        subtitle="تأكيد أمني مطلوب من الصيدلي المسؤول"
-        icon="warning"
-        iconClass="bg-error-container text-error"
-        footer={
-          <>
-            <button onClick={() => setResetOpen(false)} className="flex-1 bg-surface-container text-on-surface-variant font-label-lg text-label-lg py-3 rounded-lg active:scale-95 transition-transform">
-              إلغاء الأمر
-            </button>
-            <button onClick={confirmReset} className="flex-1 bg-error text-on-error font-label-lg text-label-lg py-3 rounded-lg active:scale-95 transition-transform shadow-sm flex items-center justify-center gap-1">
-              <span className="material-symbols-outlined text-[18px]">done_all</span>
-              <span>تأكيد وتصفير السجل اليومي</span>
-            </button>
-          </>
-        }
-      >
-        <div className="flex flex-col gap-space-md">
-          <div className="bg-surface-container-low p-space-sm rounded-lg flex flex-col gap-1">
-            <div className="flex justify-between font-label-md text-label-md">
-              <span className="text-on-surface-variant">الرصيد النقدي بالدرج (Cash):</span>
-              <span className="text-on-surface font-bold">{formatNumber(snapshot?.cash ?? 0)} ₪</span>
-            </div>
-            <div className="flex justify-between font-label-md text-label-md">
-              <span className="text-on-surface-variant">إجمالي المستحقات (شبكة/تأمين):</span>
-              <span className="text-on-surface font-bold">{formatNumber(snapshot?.receivables ?? 0)} ₪</span>
-            </div>
-          </div>
-          <div className="flex flex-col gap-space-xs">
-            <label className="font-label-md text-label-md text-on-surface font-semibold">أدخل الرمز السري للصيدلي المسؤول (PIN):</label>
-            <input
-              className="bg-surface-container-lowest text-center tracking-widest text-headline-md font-bold text-on-surface h-12 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
-              maxLength="4"
-              placeholder="••••"
-              type="password"
-              inputMode="numeric"
-              value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
-            />
-          </div>
-        </div>
-      </Modal>
 
       {/* Edit doctor name modal */}
       <Modal

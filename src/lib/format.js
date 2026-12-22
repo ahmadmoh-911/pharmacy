@@ -51,6 +51,35 @@ export function formatShortDate(value) {
   })
 }
 
+/**
+ * Local date as YYYY-MM-DD, or null for an invalid date.
+ */
+export const toDayKey = (value) => {
+  const date = new Date(value)
+
+  if (Number.isNaN(date.getTime())) {
+    return null
+  }
+
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+
+  return `${year}-${month}-${day}`
+}
+
+/**
+ * True once the expiry day has passed in local time; the expiry day itself still counts as
+ * valid. A batch without a date never expires.
+ */
+export function isExpired(expiryDate) {
+  if (!expiryDate) {
+    return false
+  }
+
+  return String(expiryDate).slice(0, 10) < toDayKey(new Date())
+}
+
 export function daysUntil(expiryDate) {
   if (!expiryDate) {
     return null
@@ -73,7 +102,7 @@ export function expiryStatus(expiryDate) {
     }
   }
 
-  if (days < 0) {
+  if (isExpired(expiryDate)) {
     return {
       label: 'منتهي الصلاحية',
       tone: 'error',
