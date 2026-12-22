@@ -26,11 +26,11 @@ const stripLatin = (value) => String(value || '').replace(/[A-Za-z]+/g, '')
 const stockBadge = (stock, threshold) =>
   stock <= (threshold ?? 2)
     ? {
-        label: `منخفض • ${stock} علبة`,
+        label: `منخفض • ${formatNumber(stock)} علبة`,
         cls: 'bg-surface-variant text-on-surface-variant',
       }
     : {
-        label: `متوفر • ${stock} علبة`,
+        label: `متوفر • ${formatNumber(stock)} علبة`,
         cls: 'bg-secondary-container text-on-secondary-container',
       }
 
@@ -1174,7 +1174,7 @@ export default function Inventory() {
                   سجل الدفعات
                 </span>
                 <span className="font-label-sm text-label-sm text-on-surface-variant">
-                  إجمالي الكمية: {_56.reduce((sum, b) => sum + b.quantity, 0)} علبة
+                  إجمالي الكمية: {formatNumber(_56.reduce((sum, b) => sum + b.quantity, 0))} علبة
                 </span>
               </div>
               {_56.length === 0 && (
@@ -1233,7 +1233,7 @@ export default function Inventory() {
                           <span
                             className={`px-2 py-0.5 rounded-md font-label-sm text-label-sm font-bold ${expiry.tone === 'error' ? 'bg-error-container text-on-error-container' : 'bg-secondary-container text-on-secondary-container'}`}
                           >
-                            {batch.quantity} علبة
+                            {formatNumber(batch.quantity)} علبة
                           </span>
                           <label className="relative">
                             <input

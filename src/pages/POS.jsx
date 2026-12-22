@@ -6,6 +6,7 @@ import Modal from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
 import { db } from '../db'
 import { useCurrentUser } from '../hooks/useCurrentUser'
+import { PAYMENT_METHODS, paymentLabel } from '../lib/constants'
 import { expiryStatus, formatNumber, isExpired } from '../lib/format'
 import { normalizeBarcode, scanBarcode } from '../lib/scanner'
 import { categoryIcon, getProductsForSale } from '../lib/stock'
@@ -22,37 +23,6 @@ import {
   stockInUnits,
   unitLabel,
 } from '../lib/units'
-
-const PAYMENT_METHODS = [
-  {
-    key: 'mada',
-    label: 'بطاقة مدى',
-    sub: 'دفع عبر POS',
-    icon: 'credit_card',
-    cls: 'bg-surface-container-lowest',
-  },
-  {
-    key: 'applepay',
-    label: 'Apple Pay',
-    sub: 'تمرير الجوال',
-    icon: 'contactless',
-    cls: 'bg-surface-container-lowest',
-  },
-  {
-    key: 'cash',
-    label: 'نقدي (كاش)',
-    sub: 'درج النقدية',
-    icon: 'attach_money',
-    cls: 'bg-surface-container-lowest',
-  },
-  {
-    key: 'insurance',
-    label: 'تأمين طبي',
-    sub: 'مطالبة وافية',
-    icon: 'health_and_safety',
-    cls: 'bg-surface-container-lowest',
-  },
-]
 
 function buildCategories(products) {
   const unique = new Set(products.map((p) => p.category).filter(Boolean))
@@ -102,7 +72,10 @@ export default function POS() {
   const [finalPrice, setFinalPrice] = useState(() => localStorage.getItem('pos-discount-v1') || '')
   const [scanOpen, setScanOpen] = useState(false)
   const [manualCode, setManualCode] = useState('')
-  const [method, setMethod] = useState(() => localStorage.getItem('pos-method-v1') || 'cash')
+  const [method, setMethod] = useState(() => {
+    const saved = localStorage.getItem('pos-method-v1')
+    return paymentLabel(saved) ? saved : 'cash'
+  })
   const [completing, setCompleting] = useState(false)
   const { uid } = useCurrentUser()
   const { showToast } = useToast()
@@ -250,6 +223,11 @@ export default function POS() {
   const findBatch = (productId, batchId) =>
     batchId ? (batchesByProduct[productId] || []).find((b) => b.id === batchId) : null
 
+  // Earliest batch that holds at least one whole unit, or null to draw from several.
+  const batchForUnit = (product, unit) =>
+    (batchesByProduct[product.id] || []).find((b) => batchStockInUnits(b, product, unit) >= 1) ||
+    null
+
   const maxQty = (item) => {
     const batch = findBatch(item.id, item.batch_id)
 
@@ -279,21 +257,37 @@ export default function POS() {
   }
 
   const changeUnit = (item, unit) => {
-    const available = stockInUnits(item, unit)
+    const chosen = findBatch(item.id, item.batch_id)
+    const batch =
+      chosen && batchStockInUnits(chosen, item, unit) >= 1 ? chosen : batchForUnit(item, unit)
+    const batchId = batch ? batch.id : null
+    const available = maxQty({ ...item, unit, batch_id: batchId })
+
+    if (available < 1) {
+      showToast(
+        'الكمية غير متوفرة',
+        `لا تتوفر كمية كافية من ${item.name} للبيع كـ${unitLabel(unit)}.`,
+        'warning',
+      )
+      return
+    }
 
     setCart((prev) => ({
       ...prev,
       [item.id]: {
         ...item,
         unit,
-        qty: Math.min(item.qty, Math.max(1, available)),
+        batch_id: batchId,
+        qty: Math.min(item.qty, available),
         unit_price: resolveUnitPrice({
           ...item,
           unit,
+          batch_id: batchId,
         }),
         unit_cost: resolveUnitCost({
           ...item,
           unit,
+          batch_id: batchId,
         }),
         pills_per_unit: pillsPerUnit(item, unit),
         pack_per_unit: packPerUnit(item, unit),
@@ -369,7 +363,7 @@ export default function POS() {
         )
         return
       }
-      const firstBatch = (batchesByProduct[product.id] || [])[0] || null
+      const firstBatch = batchForUnit(product, unit)
       setCart((prev) => ({
         ...prev,
         [product.id]: {
@@ -507,7 +501,7 @@ export default function POS() {
     if (items.length !== 0) {
       try {
         setCompleting(true)
-        const methodLabel = PAYMENT_METHODS.find((m) => m.key === method)?.label || 'نقدي'
+        const methodLabel = paymentLabel(method)
 
         const distributed = distributeDiscount(
           items.map((item) => ({
@@ -537,6 +531,7 @@ export default function POS() {
           discount: distributed.discount,
           total: distributed.total,
           cashierId: uid,
+          paymentMethod: method,
         })
 
         setCart({})
@@ -621,24 +616,6 @@ export default function POS() {
           </button>
         ))}
       </div>
-      <div className="flex items-center justify-between gap-space-sm bg-surface-container-lowest p-space-sm rounded-xl shadow-sm">
-        <div className="flex items-center gap-space-sm min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-[18px]">shield_with_heart</span>
-          </div>
-          <div className="flex flex-col min-w-0">
-            <span className="font-label-md text-label-md text-on-surface font-semibold">
-              فحص التعارضات الدوائية نشط
-            </span>
-            <span className="font-label-sm text-label-sm text-on-surface-variant truncate">
-              {rxOnly ? 'عرض الأصناف المقيدة بوصفة فقط' : 'يتم التحقق آلياً مع كل إضافة للسلة'}
-            </span>
-          </div>
-        </div>
-        <span className="font-label-sm text-label-sm px-2 py-0.5 rounded-full bg-secondary text-on-secondary font-medium shrink-0">
-          {rxOnly ? 'وصفة' : 'سليم'}
-        </span>
-      </div>
       {filtered.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-10 bg-surface-container-lowest rounded-xl shadow-sm text-center px-4">
           <div className="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center text-outline mb-2">
@@ -669,7 +646,7 @@ export default function POS() {
                 }
               : lowStock
                 ? {
-                    text: `متبقي ${product.stock}`,
+                    text: `متبقي ${formatNumber(product.stock)}`,
                     icon: '',
                     cls: 'bg-secondary-container text-on-secondary-container',
                   }
@@ -1075,7 +1052,7 @@ export default function POS() {
                                   <button
                                     onClick={() => changeBatch(item, batch.id)}
                                     className={`h-8 px-2.5 rounded-lg font-label-sm text-label-sm font-semibold flex items-center gap-1 transition-all border ${selected ? 'bg-secondary-container text-on-secondary-container border-secondary shadow-sm' : 'bg-surface-container-lowest text-on-surface-variant border-outline-variant'}`}
-                                    title={`${batch.batch_number || 'بدون رقم'} — تنتهي ${expiry.label} — ${batch.quantity} علبة`}
+                                    title={`${batch.batch_number || 'بدون رقم'} — تنتهي ${expiry.label} — ${formatNumber(batch.quantity)} علبة`}
                                     key={batch.id}
                                   >
                                     <span className="max-w-[90px] truncate">
@@ -1084,7 +1061,7 @@ export default function POS() {
                                     <span
                                       className={`w-2 h-2 rounded-full ${expiry.tone === 'error' ? 'bg-error' : expiry.tone === 'warning' ? 'bg-amber-400' : 'bg-secondary'}`}
                                     />
-                                    <span>{batch.quantity} عب</span>
+                                    <span>{formatNumber(batch.quantity)} عب</span>
                                     {hasCost && (
                                       <span
                                         className={
@@ -1211,23 +1188,7 @@ export default function POS() {
                     طريقة الدفع
                   </span>
                   <div className="grid grid-cols-3 gap-space-xs">
-                    {[
-                      {
-                        key: 'cash',
-                        label: 'نقدي',
-                        icon: 'payments',
-                      },
-                      {
-                        key: 'mada',
-                        label: 'مدى / بطاقة',
-                        icon: 'credit_card',
-                      },
-                      {
-                        key: 'insurance',
-                        label: 'تأمين صحي',
-                        icon: 'health_and_safety',
-                      },
-                    ].map((m) => (
+                    {PAYMENT_METHODS.map((m) => (
                       <button
                         onClick={() => setMethod(m.key)}
                         className={`p-space-sm rounded-xl text-center flex flex-col items-center gap-1 transition-all ${method === m.key ? 'bg-primary-container text-on-primary-container' : 'bg-surface-container-low text-on-surface-variant'}`}
@@ -1288,7 +1249,7 @@ export default function POS() {
             <div className="flex items-center justify-between font-label-md text-label-md text-on-surface-variant">
               <span>طريقة الدفع</span>
               <span className="text-on-surface font-semibold">
-                {PAYMENT_METHODS.find((m) => m.key === method)?.label || 'نقدي'}
+                {paymentLabel(method)}
               </span>
             </div>
             <div className="flex items-center justify-between font-label-md text-label-md text-on-surface-variant">

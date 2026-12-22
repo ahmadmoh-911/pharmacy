@@ -113,41 +113,42 @@ export function getUnitCost(product, unit) {
 }
 
 /**
- * Product stock (kept in packs) expressed in the given unit.
+ * Removes floating-point drift from a pack quantity, so three thirds of a pack leave zero.
+ * A quantity that isn't within rounding error of a whole pill is returned as is.
  */
-export function stockInUnits(product, unit) {
-  const stock = Number(product?.stock ?? product?.quantity ?? 0)
-
-  if (unit === 'pill') {
-    return stock * (Math.floor(Number(product?.pack_pills)) || 1)
-  }
-
-  if (unit === 'strip') {
-    return stock * (Math.floor(Number(product?.pack_strips)) || 1)
-  }
-
-  return stock
+export function cleanPacks(packs, packPills) {
+  const perPack = Math.max(1, Math.floor(Number(packPills)) || 1)
+  const pills = Number(packs || 0) * perPack
+  const whole = Math.round(pills)
+  return Math.abs(pills - whole) < 1e-6 ? whole / perPack : Number(packs || 0)
 }
 
 /**
- * Batch stock (kept in packs) expressed in the given unit.
+ * Whole units of the given kind that a quantity of packs holds.
+ */
+function wholeUnits(packs, product, unit) {
+  const perPack =
+    unit === 'pill'
+      ? Math.floor(Number(product?.pack_pills)) || 1
+      : unit === 'strip'
+        ? Math.floor(Number(product?.pack_strips)) || 1
+        : 1
+
+  return Math.max(0, Math.floor(Number(packs || 0) * perPack + 1e-6))
+}
+
+/**
+ * Product stock (kept in packs) as whole units of the given kind.
+ */
+export function stockInUnits(product, unit) {
+  return wholeUnits(product?.stock ?? product?.quantity ?? 0, product, unit)
+}
+
+/**
+ * Batch stock (kept in packs) as whole units of the given kind.
  */
 export function batchStockInUnits(batch, product, unit) {
-  const packs = Math.max(0, Math.floor(Number(batch?.quantity) || 0))
-
-  if (packs <= 0) {
-    return 0
-  }
-
-  if (unit === 'pill') {
-    return packs * (Math.floor(Number(product?.pack_pills)) || 1)
-  }
-
-  if (unit === 'strip') {
-    return packs * (Math.floor(Number(product?.pack_strips)) || 1)
-  }
-
-  return packs
+  return wholeUnits(batch?.quantity, product, unit)
 }
 
 /**

@@ -1,6 +1,6 @@
 import Dexie from 'dexie'
-import { isExpired, toDayKey } from '../lib/format'
-import { distributeDiscount, lineProfit } from '../lib/units'
+import { formatNumber, isExpired, toDayKey } from '../lib/format'
+import { cleanPacks, distributeDiscount, lineProfit } from '../lib/units'
 
 class PharmaProDB extends Dexie {
   constructor() {
@@ -494,52 +494,23 @@ class PharmaProDB extends Dexie {
   }
 
   /**
-   * Recalculates an account from its purchases and vouchers in date order.
+   * An account's purchases and vouchers in date order; `amount` is what each one adds to
+   * what we owe (negative for a payment).
    */
-  async _replayEvents(accountId) {
+  async _accountEvents(accountId) {
     const [purchases, vouchers] = await Promise.all([
       this.purchases.where('supplier_id').equals(accountId).toArray(),
       this.vouchers.where('account_id').equals(accountId).toArray(),
     ])
 
-    const events = [
-      ...purchases.map((p) => ({
-        kind: 'purchase',
-        at: p.created_at || '',
-        total: Number(p.total || 0),
-      })),
+    return [
+      ...purchases.map((p) => ({ at: p.created_at || '', amount: Number(p.total || 0) })),
       ...vouchers.map((v) => ({
-        kind: 'voucher',
         at: v.created_at || '',
-        amount: Number(v.amount || 0),
+        amount: -Number(v.amount || 0),
+        voucher: v,
       })),
     ].sort((a, b) => String(a.at).localeCompare(String(b.at)))
-
-    let balance = 0
-    let credit = 0
-    let lastPayment = 0
-
-    for (const event of events) {
-      if (event.kind === 'purchase') {
-        const used = Math.min(credit, event.total)
-        credit -= used
-        balance += event.total - used
-      } else {
-        if (event.amount <= balance) {
-          balance -= event.amount
-        } else {
-          credit += event.amount - balance
-          balance = 0
-        }
-        lastPayment = event.amount
-      }
-    }
-
-    return {
-      balance,
-      credit,
-      last_payment: lastPayment,
-    }
   }
 
   /**
@@ -553,11 +524,13 @@ class PharmaProDB extends Dexie {
     }
 
     if (account.opening_balance === undefined || account.opening_credit === undefined) {
-      const replayed = await this._replayEvents(accountId)
+      const events = await this._accountEvents(accountId)
+      const current = Number(account.balance || 0) - Number(account.credit || 0)
+      const opening = current - events.reduce((sum, e) => sum + e.amount, 0)
       const updated = {
         ...account,
-        opening_balance: Number(account.balance || 0) - replayed.balance,
-        opening_credit: Number(account.credit || 0) - replayed.credit,
+        opening_balance: Math.max(0, opening),
+        opening_credit: Math.max(0, -opening),
       }
       await this.accounts.put(updated)
       return updated
@@ -567,7 +540,8 @@ class PharmaProDB extends Dexie {
   }
 
   /**
-   * Rebuilds an account's balance after one of its records was edited or deleted.
+   * Rebuilds an account's balance after one of its records was edited or deleted. Starts from
+   * the opening balance and adds each purchase and voucher; a total below zero is credit.
    */
   async recomputeAccount(accountId) {
     const account = await this.accounts.get(accountId)
@@ -576,17 +550,31 @@ class PharmaProDB extends Dexie {
       return
     }
 
-    const replayed = await this._replayEvents(accountId)
-    let balance = Number(account.opening_balance ?? 0) + replayed.balance
-    let credit = Number(account.opening_credit ?? 0) + replayed.credit
-    balance = Math.max(0, balance)
-    credit = Math.max(0, credit)
+    let owed = Number(account.opening_balance ?? 0) - Number(account.opening_credit ?? 0)
+    let lastPayment = 0
+
+    for (const { amount, voucher } of await this._accountEvents(accountId)) {
+      const creditBefore = Math.max(0, -owed)
+      owed = Math.round((owed + amount) * 100) / 100
+
+      if (voucher) {
+        lastPayment = Number(voucher.amount || 0)
+        const creditAdded = Math.max(0, -owed) - creditBefore
+
+        if (Number(voucher.credit_added || 0) !== creditAdded) {
+          await this.vouchers.update(voucher.id, { credit_added: creditAdded })
+        }
+      }
+    }
+
+    const balance = Math.max(0, owed)
+    const credit = Math.max(0, -owed)
 
     const updated = {
       ...account,
       balance,
       credit,
-      last_payment: replayed.last_payment,
+      last_payment: lastPayment,
     }
 
     updated.status = balance > 0 ? 'open' : credit > 0 ? 'credit' : 'cleared'
@@ -780,6 +768,7 @@ class PharmaProDB extends Dexie {
     discount = 0,
     cashierId,
     prescriptionId,
+    paymentMethod = 'cash',
   }) {
     const now = new Date().toISOString()
     const saleId = crypto.randomUUID()
@@ -801,14 +790,15 @@ class PharmaProDB extends Dexie {
             )
           }
           const needed = Number(item.quantity) * (Number(item.pack_per_unit) || 1)
-          const inBatch = Math.max(0, Math.floor(Number(chosen.quantity) || 0))
-          if (inBatch < needed) {
+          const inBatch = Math.max(0, Number(chosen.quantity) || 0)
+          const left = cleanPacks(inBatch - needed, item.pack_pills)
+          if (left < 0) {
             throw new Error(
-              `الكمية المتاحة من الدفعة «${chosen.batch_number}» (${inBatch} علبة) أقل من المطلوب للصنف «${item.name}». اختر دفعة أخرى أو قلّل الكمية.`,
+              `الكمية المتاحة من الدفعة «${chosen.batch_number}» (${formatNumber(inBatch)} علبة) أقل من المطلوب للصنف «${item.name}». اختر دفعة أخرى أو قلّل الكمية.`,
             )
           }
           await this.batches.update(chosen.id, {
-            quantity: inBatch - needed,
+            quantity: left,
           })
           _237.push({
             batch_id: chosen.id,
@@ -824,13 +814,13 @@ class PharmaProDB extends Dexie {
           }
           const take = Math.min(batch.quantity, toSell)
           await this.batches.update(batch.id, {
-            quantity: batch.quantity - take,
+            quantity: cleanPacks(batch.quantity - take, item.pack_pills),
           })
           _237.push({
             batch_id: batch.id,
             quantity: take,
           })
-          toSell -= take
+          toSell = cleanPacks(toSell - take, item.pack_pills)
         }
         if (toSell > 0) {
           throw await this.shortStockError(item.product_id, item.name)
@@ -841,6 +831,7 @@ class PharmaProDB extends Dexie {
         id: saleId,
         cashier_id: cashierId,
         prescription_id: prescriptionId || null,
+        payment_method: paymentMethod,
         items: items.map((it) => ({
           ...it,
           batch_id: it.batch_id || null,
@@ -892,7 +883,10 @@ class PharmaProDB extends Dexie {
       const deducted = []
 
       for (const productId of productIds) {
-        const diff = (_258[productId] || 0) - (before[productId] || 0)
+        const packPills = [...items, ...(existing.items || [])].find(
+          (it) => it.product_id === productId && it.pack_pills,
+        )?.pack_pills
+        const diff = cleanPacks((_258[productId] || 0) - (before[productId] || 0), packPills)
         if (diff !== 0) {
           if (diff > 0) {
             const available = await this.sellableBatches(productId)
@@ -903,13 +897,13 @@ class PharmaProDB extends Dexie {
               }
               const take = Math.min(batch.quantity, toDeduct)
               await this.batches.update(batch.id, {
-                quantity: batch.quantity - take,
+                quantity: cleanPacks(batch.quantity - take, packPills),
               })
               deducted.push({
                 batch_id: batch.id,
                 quantity: take,
               })
-              toDeduct -= take
+              toDeduct = cleanPacks(toDeduct - take, packPills)
             }
             if (toDeduct > 0) {
               const item = items.find((it) => it.product_id === productId)
@@ -932,7 +926,7 @@ class PharmaProDB extends Dexie {
               batches[0]
             if (target) {
               await this.batches.update(target.id, {
-                quantity: Number(target.quantity || 0) + toReturn,
+                quantity: cleanPacks(Number(target.quantity || 0) + toReturn, packPills),
               })
             } else {
               await this.batches.add({

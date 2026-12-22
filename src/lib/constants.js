@@ -57,3 +57,26 @@ export const BRAND = {
   name: 'صيدليتك',
   tagline: 'نظام إدارة الصيدلية',
 }
+
+export const PAYMENT_METHODS = [
+  {
+    key: 'cash',
+    label: 'نقدي',
+    icon: 'payments',
+  },
+  {
+    key: 'mada',
+    label: 'مدى / بطاقة',
+    icon: 'credit_card',
+  },
+  {
+    key: 'insurance',
+    label: 'تأمين صحي',
+    icon: 'health_and_safety',
+  },
+]
+
+/**
+ * Name of a sale's payment method, or null for older sales that didn't record one.
+ */
+export const paymentLabel = (key) => PAYMENT_METHODS.find((m) => m.key === key)?.label || null

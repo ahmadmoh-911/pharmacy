@@ -5,7 +5,7 @@ import Modal from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
 import { db } from '../db'
 import { useCurrentUser } from '../hooks/useCurrentUser'
-import { REPORTS_NAV } from '../lib/constants'
+import { REPORTS_NAV, paymentLabel } from '../lib/constants'
 import { formatNumber } from '../lib/format'
 import { categoryIcon, getProductsWithStock } from '../lib/stock'
 import {
@@ -531,11 +531,11 @@ export default function Dashboard() {
 
   const expiringText = data.expiring.map((b) => {
     const product = data.expiringProducts[b.product_id]
-    return `${product?.name || 'صنف'} (${b.quantity} عبوة) — ${b.batch_number}`
+    return `${product?.name || 'صنف'} (${formatNumber(b.quantity)} عبوة) — ${b.batch_number}`
   }).join(`
 `)
 
-  const lowStockText = data.lowStock.slice(0, 6).map((p) => `${p.name} (${p.stock} علبة)`).join(`
+  const lowStockText = data.lowStock.slice(0, 6).map((p) => `${p.name} (${formatNumber(p.stock)} علبة)`).join(`
 `)
 
   const percentChange = (current, previous) =>
@@ -582,13 +582,9 @@ export default function Dashboard() {
               مرحباً، {fullName} 👋
             </span>
             <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
-              الوردية الصباحية · فرع العليا الرئيسي
+              فرع العليا الرئيسي
             </span>
           </div>
-        </div>
-        <div className="flex items-center gap-1.5 bg-secondary-container/80 text-on-secondary-container px-3 py-1 rounded-full shadow-sm shrink-0">
-          <span className="w-2 h-2 rounded-full bg-secondary animate-pulse" />
-          <span className="font-label-sm text-label-sm font-semibold">مفتوحة</span>
         </div>
       </section>
       <section className="flex flex-col gap-space-sm">
@@ -1143,7 +1139,7 @@ export default function Dashboard() {
                       </span>
                     </div>
                     <span className="font-body-sm text-body-sm text-on-surface-variant">
-                      تم صرف {qty} وحدة · المتبقي: {product.stock}
+                      تم صرف {qty} وحدة · المتبقي: {formatNumber(product.stock)}
                     </span>
                   </div>
                 </div>
@@ -1189,7 +1185,7 @@ export default function Dashboard() {
         }
         subtitle={
           invoice
-            ? `${formatDateTime(invoice.created_at)}${editing ? ' · عدّل الكميات والوحدة ثم احفظ' : ` · ${invoice.items?.length || 0} أصناف`}`
+            ? `${formatDateTime(invoice.created_at)}${editing ? ' · عدّل الكميات والوحدة ثم احفظ' : ` · ${invoice.items?.length || 0} أصناف${paymentLabel(invoice.payment_method) ? ` · الدفع: ${paymentLabel(invoice.payment_method)}` : ''}`}`
             : ''
         }
         icon="receipt_long"
@@ -1263,7 +1259,7 @@ export default function Dashboard() {
                     {p.name}
                   </span>
                   <span className="font-label-sm text-label-sm text-primary font-bold shrink-0">
-                    {formatNumber(p.price)} ₪ · متاح {p.stock}
+                    {formatNumber(p.price)} ₪ · متاح {formatNumber(p.stock)}
                   </span>
                 </button>
               ))}
