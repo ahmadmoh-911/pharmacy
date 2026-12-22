@@ -11,6 +11,7 @@ export async function getProductsWithStock() {
   return products.map((product) => ({
     ...product,
     stock: summary[product.id]?.stock || 0,
+    expired_stock: summary[product.id]?.expired || 0,
     expiry: summary[product.id]?.expiry || null,
   }))
 }

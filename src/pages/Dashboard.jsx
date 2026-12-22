@@ -14,6 +14,7 @@ import {
   distributeDiscount,
   getUnitCost,
   getUnitPrice,
+  invoiceLabel,
   isReturned,
   itemUnitLabel,
   lineProfit,
@@ -100,7 +101,9 @@ export default function Dashboard() {
   const lineKeyRef = useRef(0)
   const [returning, setReturning] = useState(false)
   const [returnBusy, setReturnBusy] = useState(false)
+  // What is typed in the total box, and the subtotal and total the discount is worked out from.
   const [editTotal, setEditTotal] = useState('')
+  const [editBasis, setEditBasis] = useState({ gross: 0, total: 0 })
   const [productQuery, setProductQuery] = useState('')
   const [daysAgo, setDaysAgo] = useState(null)
 
@@ -130,41 +133,48 @@ export default function Dashboard() {
   const openInvoice = (sale) => {
     setInvoice(sale)
     setEditing(false)
-    setEditTotal(String(Number(sale.total || 0)))
+    const total = Number(sale.total || 0)
+    const lines = (sale.items || []).map((it) => ({
+      key: ++lineKeyRef.current,
+      product_id: it.product_id,
+      name: it.name,
+      unit: it.unit_type || 'pack',
+      unit_price: Number.isFinite(Number(it.unit_price))
+        ? Number(it.unit_price)
+        : Number(it.price || 0),
+      unit_cost:
+        Number.isFinite(Number(it.unit_cost)) && Number(it.unit_cost) > 0
+          ? Number(it.unit_cost)
+          : null,
+      pills_per_unit: Number(it.pills_per_unit ?? 1),
+      pack_per_unit: Number(it.pack_per_unit ?? 1),
+      qty: Number(it.quantity || 1),
+      amt:
+        typeof it.manual_price == 'number' && Number.isFinite(it.manual_price)
+          ? Number(it.manual_price)
+          : Number(it.unit_price ?? it.price ?? 0) * Number(it.quantity || 1),
+    }))
 
-    setEditItems(
-      (sale.items || []).map((it) => ({
-        key: ++lineKeyRef.current,
-        product_id: it.product_id,
-        name: it.name,
-        unit: it.unit_type || 'pack',
-        unit_price: Number.isFinite(Number(it.unit_price))
-          ? Number(it.unit_price)
-          : Number(it.price || 0),
-        unit_cost:
-          Number.isFinite(Number(it.unit_cost)) && Number(it.unit_cost) > 0
-            ? Number(it.unit_cost)
-            : null,
-        pills_per_unit: Number(it.pills_per_unit ?? 1),
-        pack_per_unit: Number(it.pack_per_unit ?? 1),
-        qty: Number(it.quantity || 1),
-        amt:
-          typeof it.manual_price == 'number' && Number.isFinite(it.manual_price)
-            ? Number(it.manual_price)
-            : Number(it.unit_price ?? it.price ?? 0) * Number(it.quantity || 1),
-      })),
-    )
+    setEditItems(lines)
+    setEditBasis({ gross: lines.reduce((sum, it) => sum + it.amt, 0), total })
+    setEditTotal(String(total))
   }
 
   const editGross = editItems.reduce((sum, it) => sum + (it.amt || 0), 0)
-  const requestedTotal = Number(editTotal)
+  // Changing items moves the total with them. The discount (or rounding up) keeps its amount,
+  // and shrinks in proportion when items are taken off.
+  const itemsChanged = Math.abs(editGross - editBasis.gross) >= 0.005
+  const basisShare = editBasis.gross > 0 ? Math.min(1, editGross / editBasis.gross) : 0
+  const finalTotal = itemsChanged
+    ? Math.round((editGross - (editBasis.gross - editBasis.total) * basisShare) * 100) / 100
+    : editBasis.total
+  const editDiscount = editGross - finalTotal
 
-  const finalTotal =
-    editTotal.trim() === '' || !Number.isFinite(requestedTotal) || requestedTotal <= 0
-      ? editGross
-      : Math.min(editGross, requestedTotal)
-
-  const editDiscount = Math.max(0, editGross - finalTotal)
+  const changeTotal = (value) => {
+    const total = Number(value)
+    setEditTotal(value)
+    setEditBasis({ gross: editGross, total: total > 0 ? total : editGross })
+  }
 
   const patchItem = (key, patch) =>
     setEditItems((prev) =>
@@ -283,8 +293,8 @@ export default function Dashboard() {
       showToast(
         'تم تعديل الفاتورة',
         distributed.discount > 0
-          ? `حدّثت الفاتورة #${String(invoice.id).slice(0, 4).toUpperCase()} — الإجمالي ${formatNumber(distributed.total)} ₪ بعد خصم ${formatNumber(distributed.discount)} ₪.`
-          : `حدّثت الفاتورة #${String(invoice.id).slice(0, 4).toUpperCase()} — الإجمالي ${formatNumber(distributed.total)} ₪، وعُدّل المخزون تلقائياً.`,
+          ? `حدّثت الفاتورة ${invoiceLabel(invoice)} — الإجمالي ${formatNumber(distributed.total)} ₪ بعد خصم ${formatNumber(distributed.discount)} ₪.`
+          : `حدّثت الفاتورة ${invoiceLabel(invoice)} — الإجمالي ${formatNumber(distributed.total)} ₪، وعُدّل المخزون تلقائياً.`,
       )
 
       setInvoice(null)
@@ -459,7 +469,7 @@ export default function Dashboard() {
                       : null) || 0
 
                 const amount = Number(it.amt || 0)
-                const discountShare = editDiscount > 0 ? editDiscount * (amount / editGross) : 0
+                const discountShare = editGross > 0 ? editDiscount * (amount / editGross) : 0
 
                 return sum + amount - discountShare - unitCost * Number(it.qty || 1)
               }, 0)
@@ -555,7 +565,6 @@ export default function Dashboard() {
   )
 
   const lowStockNames = data.lowStock.map((p) => p.name)
-  fullName.split(' ').slice(-1)[0]
 
   const expiringText = data.expiring.map((b) => {
     const product = data.expiringProducts[b.product_id]
@@ -609,10 +618,10 @@ export default function Dashboard() {
           </div>
           <div className="flex flex-col min-w-0">
             <span className="font-headline-sm text-headline-sm text-on-surface font-bold truncate">
-              مرحباً، {fullName} 👋
+              {fullName ? `مرحباً، ${fullName}` : 'مرحباً'} 👋
             </span>
             <span className="font-body-sm text-body-sm text-on-surface-variant truncate">
-              فرع العليا الرئيسي
+              {formatDay(new Date())}
             </span>
           </div>
         </div>
@@ -777,7 +786,9 @@ export default function Dashboard() {
                 }
                 className="font-label-sm text-label-sm text-tertiary font-semibold bg-tertiary-fixed/50 px-2 py-0.5 rounded-full"
               >
-                {data.prevCount > 0 ? `${Math.round(data.invoiceBar)}% من أمس` : 'اليوم'}
+                {data.prevCount > 0
+                  ? `${Math.round((data.invoiceCount / data.prevCount) * 100)}% من أمس`
+                  : 'اليوم'}
               </span>
             </div>
             <div>
@@ -981,7 +992,7 @@ export default function Dashboard() {
                         </span>
                         <div className="flex flex-col min-w-0">
                           <span className="font-label-sm text-label-sm font-semibold text-on-surface truncate">
-                            فاتورة #{String(sale.id).slice(0, 4).toUpperCase()}
+                            فاتورة {invoiceLabel(sale)}
                           </span>
                           <span className="font-label-sm text-label-sm text-on-surface-variant">
                             {formatTime(sale.created_at)} • {sale.items?.length || 0} صنف
@@ -1047,7 +1058,7 @@ export default function Dashboard() {
               <span className="material-symbols-outlined text-[22px]">add_box</span>
             </div>
             <span className="font-label-sm text-label-sm font-semibold text-center leading-tight">
-              إضافة شحنة
+              إضافة صنف
             </span>
           </button>
           <button
@@ -1072,7 +1083,7 @@ export default function Dashboard() {
             </h2>
           </div>
           <button
-            onClick={() => navigate('/accounts')}
+            onClick={() => setDaysAgo(0)}
             className="font-label-md text-label-md text-primary font-semibold hover:underline"
           >
             عرض الكل
@@ -1101,7 +1112,7 @@ export default function Dashboard() {
                     <div className="flex flex-col min-w-0">
                       <div className="flex items-center gap-space-xs">
                         <span className="font-label-lg text-label-lg text-on-surface font-bold truncate">
-                          فاتورة #{String(sale.id).slice(0, 4).toUpperCase()}
+                          فاتورة {invoiceLabel(sale)}
                         </span>
                         <span
                           className={`font-label-sm text-label-sm px-2 py-0.5 rounded-full flex-shrink-0 ${isReturned(sale) ? 'bg-error-container text-on-error-container' : 'bg-secondary-container text-on-secondary-container'}`}
@@ -1118,9 +1129,7 @@ export default function Dashboard() {
                     <span className="font-headline-sm text-headline-sm text-primary font-bold">
                       {formatNumber(sale.total)}
                     </span>
-                    <span className="font-label-sm text-label-sm text-on-surface-variant">
-                      ₪ (فاتورة مستقلة)
-                    </span>
+                    <span className="font-label-sm text-label-sm text-on-surface-variant">₪</span>
                   </div>
                 </div>
               )
@@ -1181,9 +1190,6 @@ export default function Dashboard() {
                   <span className="font-label-lg text-label-lg text-secondary font-bold block">
                     {formatNumber(product.price)} ₪
                   </span>
-                  <span className="font-label-sm text-label-sm text-on-surface-variant">
-                    طلب متسارع
-                  </span>
                 </div>
               </div>
             ))}
@@ -1212,11 +1218,7 @@ export default function Dashboard() {
       <Modal
         open={!!invoice}
         onClose={() => setInvoice(null)}
-        title={
-          invoice
-            ? `${editing ? 'تعديل ' : ''}الفاتورة #${String(invoice.id).slice(0, 4).toUpperCase()}`
-            : ''
-        }
+        title={invoice ? `${editing ? 'تعديل ' : ''}الفاتورة ${invoiceLabel(invoice)}` : ''}
         subtitle={
           invoice
             ? `${formatDateTime(invoice.created_at)}${editing ? ' · عدّل الكميات والوحدة ثم احفظ' : ` · ${invoice.items?.length || 0} أصناف${paymentLabel(invoice.payment_method) ? ` · الدفع: ${paymentLabel(invoice.payment_method)}` : ''}`}`
@@ -1484,7 +1486,7 @@ export default function Dashboard() {
             {editing && (
               <div className="flex flex-col gap-1 bg-surface-container-low rounded-lg p-2">
                 <label className="font-label-sm text-label-sm font-semibold text-on-surface">
-                  السعر الإجمالي بعد الخصم (₪)
+                  السعر الإجمالي (₪)، يتغير مع الأصناف ويمكنك كتابة غيره
                 </label>
                 <input
                   type="number"
@@ -1492,8 +1494,8 @@ export default function Dashboard() {
                   step="0.01"
                   placeholder={formatNumber(editGross)}
                   className="w-full h-10 px-3 rounded-lg bg-surface-container-lowest text-on-surface font-label-md font-bold text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-                  value={editTotal}
-                  onChange={(e) => setEditTotal(e.target.value)}
+                  value={itemsChanged ? String(finalTotal) : editTotal}
+                  onChange={(e) => changeTotal(e.target.value)}
                 />
               </div>
             )}
@@ -1528,7 +1530,7 @@ export default function Dashboard() {
         open={returning && !!invoice}
         onClose={() => setReturning(false)}
         title="إرجاع الفاتورة كاملة"
-        subtitle={invoice ? `الفاتورة #${String(invoice.id).slice(0, 4).toUpperCase()}` : ''}
+        subtitle={invoice ? `الفاتورة ${invoiceLabel(invoice)}` : ''}
         icon="undo"
         iconClass="bg-error-container/40 text-error"
         footer={

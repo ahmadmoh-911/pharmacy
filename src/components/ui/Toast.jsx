@@ -45,7 +45,7 @@ export function ToastProvider({ children }) {
     >
       {children}
       <div
-        className={`fixed bottom-20 left-4 right-4 z-[60] transform transition-all duration-300 pointer-events-none ${toast ? 'translate-y-0 opacity-100' : 'translate-y-24 opacity-0'}`}
+        className={`fixed top-[calc(env(safe-area-inset-top,0px)+0.75rem)] left-4 right-4 z-[60] transform transition-all duration-300 pointer-events-none ${toast ? 'translate-y-0 opacity-100' : '-translate-y-24 opacity-0'}`}
         aria-live="polite"
         role="status"
       >

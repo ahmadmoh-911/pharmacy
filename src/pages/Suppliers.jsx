@@ -247,7 +247,8 @@ export default function Suppliers() {
   }
 
   const invoiceTotal = lines.reduce(
-    (sum, line) => sum + Number(line.quantity || 0) * Number(line.unit_cost || 0),
+    (sum, line) =>
+      sum + Math.max(0, Number(line.quantity) || 0) * Math.max(0, Number(line.unit_cost) || 0),
     0,
   )
 
@@ -321,7 +322,7 @@ export default function Suppliers() {
       .map((line) => ({
         name: line.name,
         quantity: Number(line.quantity),
-        unit_cost: Number(line.unit_cost),
+        unit_cost: Math.max(0, Number(line.unit_cost) || 0),
       }))
 
     if (items.length === 0) {
@@ -434,7 +435,11 @@ export default function Suppliers() {
     const amount = Number(voucherForm.amount)
 
     if (!Number.isFinite(amount) || amount < 0) {
-      showToast('مبلغ غير صالح', 'أدخل مبلغاً صحيحاً، أو صفّره لتحويل الدفعة إلى مبلغ مستحق.', 'error')
+      showToast(
+        'مبلغ غير صالح',
+        'أدخل مبلغاً صحيحاً، أو صفّره لتحويل الدفعة إلى مبلغ مستحق.',
+        'error',
+      )
       return
     }
 
@@ -518,7 +523,7 @@ export default function Suppliers() {
         </div>
         <div className="bg-error-container/30 rounded-xl p-space-md shadow-sm flex flex-col justify-between">
           <span className="font-label-sm text-label-sm text-error font-medium">
-            موردون عليهم مستحقات غير مسددة
+            موردون لهم مستحقات عليك
           </span>
           <div className="flex items-baseline gap-1.5">
             <span className="font-headline-lg-mobile text-headline-lg-mobile font-bold text-error">
@@ -1568,11 +1573,13 @@ export default function Suppliers() {
                 })
               }
             >
-              {['نقدي', 'مدى', 'Apple Pay', 'تأمين', 'تحويل بنكي'].map((method) => (
-                <option value={method} key={method}>
-                  {method}
-                </option>
-              ))}
+              {Array.from(new Set(['نقدي', 'بطاقة', 'تحويل بنكي', voucherForm.method])).map(
+                (method) => (
+                  <option value={method} key={method}>
+                    {method}
+                  </option>
+                ),
+              )}
             </select>
           </div>
           <div className="flex flex-col gap-1">
@@ -1635,7 +1642,8 @@ export default function Suppliers() {
               onChange={(e) => setPurchaseTotal(e.target.value)}
             />
             <span className="font-label-sm text-label-sm text-on-surface-variant">
-              تُعاد كل المستحقات تلقائياً وفق المبلغ الجديد — طبّق القيمة للمبالغ المُرحّلة أو للسداد.
+              تُعاد كل المستحقات تلقائياً وفق المبلغ الجديد — طبّق القيمة للمبالغ المُرحّلة أو
+              للسداد.
             </span>
           </div>
         </div>

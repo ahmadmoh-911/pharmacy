@@ -34,11 +34,18 @@ export async function bootstrap() {
     console.log('[bootstrap] Legacy demo data wiped. Starting from zero.')
   }
 
-  if (!(await db.settings.get('current-user'))) {
+  const user = await db.settings.get('current-user')
+
+  // Early versions started with a made-up name.
+  if (user?.full_name === 'د. سارة الجهني') {
+    await db.settings.update('current-user', { full_name: '' })
+  }
+
+  if (!user) {
     await db.settings.put({
       key: 'current-user',
       role: 'admin',
-      full_name: 'د. سارة الجهني',
+      full_name: '',
       uid: 'local-user',
     })
   }

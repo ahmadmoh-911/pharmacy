@@ -100,8 +100,10 @@ export default function Settings() {
     try {
       const text = await file.text()
       const parsed = JSON.parse(text)
-      if (!parsed || parsed.app !== 'pharmapro' || !parsed.tables || typeof parsed.tables !== 'object') {
-        showToast('ملف غير صالح', 'هذا الملف ليس نسخة صادرة من هذا البرنامج.', 'error')
+      try {
+        db.checkBackup(parsed)
+      } catch (err) {
+        showToast('ملف غير صالح', err.message, 'error')
         return
       }
       setPendingImport(parsed)
@@ -134,15 +136,12 @@ export default function Settings() {
         <div className="flex items-start gap-space-sm relative z-10">
           <div className="relative flex-shrink-0">
             <div className="w-16 h-16 rounded-xl flex items-center justify-center bg-secondary-container/40 text-secondary font-headline-lg text-headline-lg font-bold shadow-sm">
-              {fullName.slice(0, 1)}
-            </div>
-            <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-secondary flex items-center justify-center text-on-secondary shadow-xs">
-              <span className="material-symbols-outlined text-[12px]">verified</span>
+              {fullName.slice(0, 1) || <span className="material-symbols-outlined text-[30px]">person</span>}
             </div>
           </div>
           <div className="flex flex-col min-w-0 flex-1">
             <div className="flex items-center justify-between gap-space-xs">
-              <span className="font-headline-sm text-headline-sm text-on-surface truncate">{fullName}</span>
+              <span className="font-headline-sm text-headline-sm text-on-surface truncate">{fullName || 'أضف اسمك'}</span>
               <div className="flex items-center gap-1 flex-shrink-0">
                 <button
                   onClick={() => {
@@ -154,18 +153,6 @@ export default function Settings() {
                 >
                   <span className="material-symbols-outlined text-[18px]">edit</span>
                 </button>
-                <span className="bg-primary/10 text-primary font-label-sm text-label-sm px-space-xs py-0.5 rounded-full">PharmD</span>
-              </div>
-            </div>
-            <span className="font-label-md text-label-md text-primary font-semibold">صيدلي أول / مدير الفرع</span>
-            <div className="flex flex-wrap items-center gap-space-xs mt-space-xs">
-              <div className="flex items-center gap-1 bg-surface-container px-2 py-0.5 rounded-md">
-                <span className="material-symbols-outlined text-[14px] text-on-surface-variant">badge</span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant">ترخيص: SA-99420-PH</span>
-              </div>
-              <div className="flex items-center gap-1 bg-surface-container px-2 py-0.5 rounded-md">
-                <span className="material-symbols-outlined text-[14px] text-on-surface-variant">store</span>
-                <span className="font-label-sm text-label-sm text-on-surface-variant">فرع التخصصي #12</span>
               </div>
             </div>
           </div>
@@ -173,11 +160,11 @@ export default function Settings() {
         <div className="mt-space-md pt-space-xs bg-surface-container-low/70 p-space-sm rounded-lg">
           <div className="flex items-center gap-space-xs min-w-0">
             <div className="w-8 h-8 rounded-lg bg-tertiary/15 flex items-center justify-center text-tertiary shrink-0">
-              <span className="material-symbols-outlined text-[18px]">cloud_done</span>
+              <span className="material-symbols-outlined text-[18px]">save</span>
             </div>
             <div className="flex flex-col min-w-0">
               <span className="font-label-sm text-label-sm text-on-surface-variant">حالة التشغيل</span>
-              <span className="font-label-md text-label-md font-semibold text-on-surface truncate">محلي آمن</span>
+              <span className="font-label-md text-label-md font-semibold text-on-surface truncate">البيانات محفوظة على هذا الجهاز</span>
             </div>
           </div>
         </div>
@@ -423,6 +410,12 @@ export default function Settings() {
               <span className="text-on-surface-variant">عدد الأصناف في الملف:</span>
               <span className="text-on-surface font-bold">
                 {pendingImport?.tables?.products?.length ?? 0}
+              </span>
+            </div>
+            <div className="flex justify-between font-label-md text-label-md">
+              <span className="text-on-surface-variant">عدد الفواتير في الملف:</span>
+              <span className="text-on-surface font-bold">
+                {pendingImport?.tables?.sales?.length ?? 0}
               </span>
             </div>
           </div>
