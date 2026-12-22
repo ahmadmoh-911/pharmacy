@@ -6,9 +6,9 @@ import Modal from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
 import { db } from '../db'
 import { useCurrentUser } from '../hooks/useCurrentUser'
-import { expiryStatus, formatNumber } from '../lib/format'
+import { expiryStatus, formatNumber, isExpired } from '../lib/format'
 import { normalizeBarcode, scanBarcode } from '../lib/scanner'
-import { categoryIcon, getProductsWithStock } from '../lib/stock'
+import { categoryIcon, getProductsForSale } from '../lib/stock'
 import {
   availableUnits,
   batchStockInUnits,
@@ -172,11 +172,16 @@ export default function POS() {
     }
   }, [cartOpen])
 
-  const _39 = useLiveQuery(() => getProductsWithStock(), [], []) || []
+  const _39 = useLiveQuery(() => getProductsForSale(), [], []) || []
   const productsById = useMemo(() => Object.fromEntries(_39.map((p) => [p.id, p])), [_39])
 
   const batches =
-    useLiveQuery(() => db.batches.filter((b) => Number(b.quantity) > 0).toArray(), [], []) || []
+    useLiveQuery(
+      () =>
+        db.batches.filter((b) => Number(b.quantity) > 0 && !isExpired(b.expiry_date)).toArray(),
+      [],
+      [],
+    ) || []
 
   const batchesByProduct = useMemo(() => {
     const grouped = {}
@@ -349,6 +354,14 @@ export default function POS() {
       }))
     } else {
       if (available < 1) {
+        if (product.stock <= 0 && product.expired_stock > 0) {
+          showToast(
+            'منتهي الصلاحية',
+            `كل المخزون المتبقي من ${product.name} منتهي الصلاحية ولا يمكن بيعه.`,
+            'error',
+          )
+          return
+        }
         showToast(
           'الكمية غير متوفرة',
           `لا تتوفر كمية كافية من ${product.name} للبيع كـ${unitLabel(unit)}.`,
@@ -642,6 +655,7 @@ export default function POS() {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-space-sm">
           {filtered.map((product) => {
             const outOfStock = product.stock <= 0
+            const outOfStockLabel = product.expired_stock > 0 ? 'منتهي الصلاحية' : 'نافد'
             const lowStock = !outOfStock && product.stock <= (product.low_stock_threshold ?? 2)
             product.low_stock_threshold
             const isRx = product.rx
@@ -690,7 +704,7 @@ export default function POS() {
                   </div>
                   {outOfStock && (
                     <div className="absolute bottom-1.5 right-1.5 bg-surface-container-lowest px-1.5 py-0.5 rounded font-label-sm text-label-sm text-error font-bold">
-                      نافد
+                      {outOfStockLabel}
                     </div>
                   )}
                 </div>
@@ -700,7 +714,7 @@ export default function POS() {
                       className={`font-label-sm text-label-sm font-semibold truncate ${outOfStock ? 'text-error' : lowStock ? 'text-on-secondary-container' : 'text-secondary'}`}
                     >
                       {outOfStock
-                        ? 'نافد'
+                        ? outOfStockLabel
                         : lowStock
                           ? 'مخزون حرج'
                           : `متوفر (${formatStock(product.stock)})`}

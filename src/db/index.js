@@ -1,22 +1,6 @@
 import Dexie from 'dexie'
+import { isExpired, toDayKey } from '../lib/format'
 import { distributeDiscount, lineProfit } from '../lib/units'
-
-/**
- * Local date as YYYY-MM-DD, or null for an invalid date.
- */
-const toDayKey = (value) => {
-  const date = new Date(value)
-
-  if (Number.isNaN(date.getTime())) {
-    return null
-  }
-
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-
-  return `${year}-${month}-${day}`
-}
 
 class PharmaProDB extends Dexie {
   constructor() {
@@ -99,6 +83,34 @@ class PharmaProDB extends Dexie {
     }
 
     return inStock.map((b) => b.expiry_date).sort((a, b) => new Date(a) - new Date(b))[0]
+  }
+
+  /**
+   * Batches of a product that may be sold: in stock and not expired, earliest expiry first.
+   */
+  async sellableBatches(productId) {
+    return this.batches
+      .where('product_id')
+      .equals(productId)
+      .filter((b) => b.quantity > 0 && !isExpired(b.expiry_date))
+      .sortBy('expiry_date')
+  }
+
+  /**
+   * Error for a product whose sellable stock doesn't cover the requested quantity.
+   */
+  async shortStockError(productId, name) {
+    const expired = await this.batches
+      .where('product_id')
+      .equals(productId)
+      .filter((b) => b.quantity > 0 && isExpired(b.expiry_date))
+      .count()
+
+    return new Error(
+      expired > 0
+        ? `الكمية الصالحة للبيع من «${name}» غير كافية، وباقي المخزون منتهي الصلاحية.`
+        : `الكمية المتاحة من «${name}» غير كافية.`,
+    )
   }
 
   /**
@@ -757,7 +769,8 @@ class PharmaProDB extends Dexie {
 
   /**
    * Takes the sold quantities out of stock, from the chosen batch or else from the earliest
-   * expiry first, then saves the sale.
+   * expiry first, then saves the sale. Expired batches are never sold. All of it happens in
+   * one transaction, so a sale that fails leaves the stock as it was.
    */
   async executeOfflineSale({
     items,
@@ -772,191 +785,203 @@ class PharmaProDB extends Dexie {
     const saleId = crypto.randomUUID()
     const _237 = []
 
-    for (const item of items) {
-      if (item.batch_id) {
-        const chosen = await this.batches.get(item.batch_id)
-        if (!chosen) {
-          throw new Error(`الدفعة المختارة للصنف «${item.name}» غير موجودة.`)
+    return this.transaction('rw', this.batches, this.sales, this.syncQueue, async () => {
+      for (const item of items) {
+        if (item.batch_id) {
+          const chosen = await this.batches.get(item.batch_id)
+          if (!chosen) {
+            throw new Error(`الدفعة المختارة للصنف «${item.name}» غير موجودة.`)
+          }
+          if (chosen.product_id !== item.product_id) {
+            throw new Error(`الدفعة المختارة لا تخص الصنف «${item.name}».`)
+          }
+          if (isExpired(chosen.expiry_date)) {
+            throw new Error(
+              `الدفعة «${chosen.batch_number || 'بدون رقم'}» من الصنف «${item.name}» منتهية الصلاحية ولا يمكن بيعها. احذف الصنف من السلة وأضفه من جديد.`,
+            )
+          }
+          const needed = Number(item.quantity) * (Number(item.pack_per_unit) || 1)
+          const inBatch = Math.max(0, Math.floor(Number(chosen.quantity) || 0))
+          if (inBatch < needed) {
+            throw new Error(
+              `الكمية المتاحة من الدفعة «${chosen.batch_number}» (${inBatch} علبة) أقل من المطلوب للصنف «${item.name}». اختر دفعة أخرى أو قلّل الكمية.`,
+            )
+          }
+          await this.batches.update(chosen.id, {
+            quantity: inBatch - needed,
+          })
+          _237.push({
+            batch_id: chosen.id,
+            quantity: needed,
+          })
+          continue
         }
-        if (chosen.product_id !== item.product_id) {
-          throw new Error(`الدفعة المختارة لا تخص الصنف «${item.name}».`)
+        const available = await this.sellableBatches(item.product_id)
+        let toSell = Number(item.quantity) * (Number(item.pack_per_unit) || 1)
+        for (const batch of available) {
+          if (toSell <= 0) {
+            break
+          }
+          const take = Math.min(batch.quantity, toSell)
+          await this.batches.update(batch.id, {
+            quantity: batch.quantity - take,
+          })
+          _237.push({
+            batch_id: batch.id,
+            quantity: take,
+          })
+          toSell -= take
         }
-        const needed = Number(item.quantity) * (Number(item.pack_per_unit) || 1)
-        const inBatch = Math.max(0, Math.floor(Number(chosen.quantity) || 0))
-        if (inBatch < needed) {
-          throw new Error(
-            `الكمية المتاحة من الدفعة «${chosen.batch_number}» (${inBatch} علبة) أقل من المطلوب للصنف «${item.name}». اختر دفعة أخرى أو قلّل الكمية.`,
-          )
+        if (toSell > 0) {
+          throw await this.shortStockError(item.product_id, item.name)
         }
-        await this.batches.update(chosen.id, {
-          quantity: inBatch - needed,
-        })
-        _237.push({
-          batch_id: chosen.id,
-          quantity: needed,
-        })
-        continue
       }
-      const available = await this.batches
-        .where('product_id')
-        .equals(item.product_id)
-        .filter((b) => b.quantity > 0)
-        .sortBy('expiry_date')
-      let toSell = Number(item.quantity) * (Number(item.pack_per_unit) || 1)
-      for (const batch of available) {
-        if (toSell <= 0) {
-          break
-        }
-        const take = Math.min(batch.quantity, toSell)
-        await this.batches.update(batch.id, {
-          quantity: batch.quantity - take,
-        })
-        _237.push({
-          batch_id: batch.id,
-          quantity: take,
-        })
-        toSell -= take
+
+      const sale = {
+        id: saleId,
+        cashier_id: cashierId,
+        prescription_id: prescriptionId || null,
+        items: items.map((it) => ({
+          ...it,
+          batch_id: it.batch_id || null,
+        })),
+        subtotal,
+        tax,
+        discount: Math.max(0, Number(discount) || 0),
+        total,
+        created_at: now,
+        synced: false,
       }
-      if (toSell > 0) {
-        throw new Error(`Insufficient stock for product: ${item.name}`)
-      }
-    }
 
-    const sale = {
-      id: saleId,
-      cashier_id: cashierId,
-      prescription_id: prescriptionId || null,
-      items: items.map((it) => ({
-        ...it,
-        batch_id: it.batch_id || null,
-      })),
-      subtotal,
-      tax,
-      discount: Math.max(0, Number(discount) || 0),
-      total,
-      created_at: now,
-      synced: false,
-    }
+      await this.sales.add(sale)
 
-    await this.sales.add(sale)
+      await this.enqueue('sales', 'INSERT', {
+        ...sale,
+        deducted: _237,
+      })
 
-    await this.enqueue('sales', 'INSERT', {
-      ...sale,
-      deducted: _237,
+      return sale
     })
-
-    return sale
   }
 
   /**
-   * Edits a saved sale and moves stock by the difference between the old and new items.
+   * Edits a saved sale and moves stock by the difference between the old and new items,
+   * in one transaction. Added quantities never come from expired batches.
    */
   async updateSale(saleId, { items, subtotal, tax = 0, total }) {
-    const existing = await this.sales.get(saleId)
+    return this.transaction('rw', this.batches, this.sales, this.syncQueue, async () => {
+      const existing = await this.sales.get(saleId)
 
-    if (!existing) {
-      throw new Error('الفاتورة غير موجودة')
-    }
+      if (!existing) {
+        throw new Error('الفاتورة غير موجودة')
+      }
 
-    const now = new Date().toISOString()
+      const now = new Date().toISOString()
 
-    const packsByProduct = (list) =>
-      (list || []).reduce((acc, it) => {
-        acc[it.product_id] =
-          (acc[it.product_id] || 0) + Number(it.quantity || 0) * (Number(it.pack_per_unit) || 1)
+      const packsByProduct = (list) =>
+        (list || []).reduce((acc, it) => {
+          acc[it.product_id] =
+            (acc[it.product_id] || 0) + Number(it.quantity || 0) * (Number(it.pack_per_unit) || 1)
 
-        return acc
-      }, {})
+          return acc
+        }, {})
 
-    const before = packsByProduct(existing.items || [])
-    const _258 = packsByProduct(items)
-    const productIds = new Set([...Object.keys(before), ...Object.keys(_258)])
-    const deducted = []
+      const before = packsByProduct(existing.items || [])
+      const _258 = packsByProduct(items)
+      const productIds = new Set([...Object.keys(before), ...Object.keys(_258)])
+      const deducted = []
 
-    for (const productId of productIds) {
-      const diff = (_258[productId] || 0) - (before[productId] || 0)
-      if (diff !== 0) {
-        if (diff > 0) {
-          const available = await this.batches
-            .where('product_id')
-            .equals(productId)
-            .filter((b) => b.quantity > 0)
-            .sortBy('expiry_date')
-          let toDeduct = diff
-          for (const batch of available) {
-            if (toDeduct <= 0) {
-              break
+      for (const productId of productIds) {
+        const diff = (_258[productId] || 0) - (before[productId] || 0)
+        if (diff !== 0) {
+          if (diff > 0) {
+            const available = await this.sellableBatches(productId)
+            let toDeduct = diff
+            for (const batch of available) {
+              if (toDeduct <= 0) {
+                break
+              }
+              const take = Math.min(batch.quantity, toDeduct)
+              await this.batches.update(batch.id, {
+                quantity: batch.quantity - take,
+              })
+              deducted.push({
+                batch_id: batch.id,
+                quantity: take,
+              })
+              toDeduct -= take
             }
-            const take = Math.min(batch.quantity, toDeduct)
-            await this.batches.update(batch.id, {
-              quantity: batch.quantity - take,
-            })
-            deducted.push({
-              batch_id: batch.id,
-              quantity: take,
-            })
-            toDeduct -= take
-          }
-          if (toDeduct > 0) {
-            throw new Error(`كمية غير كافية بالمخزون للمنتج: ${productId}`)
-          }
-        } else {
-          const toReturn = -diff
-          const batches = await this.batches
-            .where('product_id')
-            .equals(productId)
-            .sortBy('expiry_date')
-          if (batches.length > 0) {
-            await this.batches.update(batches[0].id, {
-              quantity: Number(batches[0].quantity || 0) + toReturn,
-            })
+            if (toDeduct > 0) {
+              const item = items.find((it) => it.product_id === productId)
+              throw await this.shortStockError(productId, item?.name || productId)
+            }
           } else {
-            await this.batches.add({
-              id: `ret-${Date.now().toString(36)}-${productId.slice(0, 6)}`,
-              product_id: productId,
-              batch_number: `RET-${Date.now().toString().slice(-6)}`,
-              quantity: toReturn,
-              expiry_date: '2099-12-31',
-              received_at: now,
-            })
+            const toReturn = -diff
+            const batches = await this.batches
+              .where('product_id')
+              .equals(productId)
+              .sortBy('expiry_date')
+            const soldFrom = (existing.items || []).find(
+              (it) => it.product_id === productId && it.batch_id,
+            )?.batch_id
+            // Back to the batch it was sold from. When that isn't known, prefer a batch that
+            // hasn't expired, so good stock doesn't become unsellable.
+            const target =
+              batches.find((b) => b.id === soldFrom) ||
+              batches.find((b) => !isExpired(b.expiry_date)) ||
+              batches[0]
+            if (target) {
+              await this.batches.update(target.id, {
+                quantity: Number(target.quantity || 0) + toReturn,
+              })
+            } else {
+              await this.batches.add({
+                id: `ret-${Date.now().toString(36)}-${productId.slice(0, 6)}`,
+                product_id: productId,
+                batch_number: `RET-${Date.now().toString().slice(-6)}`,
+                quantity: toReturn,
+                expiry_date: '2099-12-31',
+                received_at: now,
+              })
+            }
           }
         }
       }
-    }
 
-    const finalTotal = Number(total || 0)
+      const finalTotal = Number(total || 0)
 
-    const distributed = distributeDiscount(
-      (items || []).map((it) => ({
-        ...it,
-        discount: 0,
-      })),
-      finalTotal,
-    )
+      const distributed = distributeDiscount(
+        (items || []).map((it) => ({
+          ...it,
+          discount: 0,
+        })),
+        finalTotal,
+      )
 
-    const grossSubtotal = distributed.subtotal
-    const finalItems = distributed.items
-    const discount = Math.max(0, grossSubtotal - finalTotal)
+      const grossSubtotal = distributed.subtotal
+      const finalItems = distributed.items
+      const discount = Math.max(0, grossSubtotal - finalTotal)
 
-    const updated = {
-      ...existing,
-      items: finalItems,
-      subtotal: grossSubtotal,
-      tax: tax || 0,
-      discount,
-      total: finalTotal,
-      updated_at: now,
-      synced: false,
-    }
+      const updated = {
+        ...existing,
+        items: finalItems,
+        subtotal: grossSubtotal,
+        tax: tax || 0,
+        discount,
+        total: finalTotal,
+        updated_at: now,
+        synced: false,
+      }
 
-    await this.sales.put(updated)
+      await this.sales.put(updated)
 
-    await this.enqueue('sales', 'UPSERT', {
-      ...updated,
-      deducted,
+      await this.enqueue('sales', 'UPSERT', {
+        ...updated,
+        deducted,
+      })
+
+      return updated
     })
-
-    return updated
   }
 
   /**
