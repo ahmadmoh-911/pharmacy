@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:pages": "vite build --base=/pharmacy/ && node scripts/pages.mjs",
     "preview": "vite preview --host",
     "serve": "npm run build && npm run preview"
   },
