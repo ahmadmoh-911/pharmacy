@@ -1,4 +1,4 @@
-import{C as p}from"./index-CbgzDeOk.js";import{F as d,D as l,S as s}from"./index-UwHrW21g.js";function f(t){return new Promise((o,r)=>{const e=new FileReader;e.onload=()=>o(e.result),e.onerror=()=>r(new Error("تعذر تحويل التقرير إلى ملف.")),e.readAsDataURL(new Blob([t],{type:"text/html;charset=utf-8"}))})}function c(t,o){const r=new Blob([o],{type:"text/html;charset=utf-8"}),e=URL.createObjectURL(r),a=document.createElement("a");a.href=e,a.download=t,document.body.appendChild(a),a.click(),a.remove(),setTimeout(()=>URL.revokeObjectURL(e),4e3)}async function m(t,o){if(p.isNativePlatform()){const r=await f(o);await d.writeFile({path:t,data:r,directory:l.Cache});const e=await d.getUri({path:t,directory:l.Cache});try{await s.share({title:t,url:e.uri,dialogTitle:"تصدير التقرير"})}catch{c(t,o)}return}c(t,o)}const i=t=>String(t??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");function x({title:t,subtitle:o,blocks:r}){return`<!doctype html>
+import{G as p,S as n,T as d,U as s}from"./index-Dm6zTgJr.js";function f(t){return new Promise((e,r)=>{const o=new FileReader;o.onload=()=>e(o.result),o.onerror=()=>r(new Error("تعذر تحويل التقرير إلى ملف.")),o.readAsDataURL(new Blob([t],{type:"text/html;charset=utf-8"}))})}function l(t,e){const r=new Blob([e],{type:"text/html;charset=utf-8"}),o=URL.createObjectURL(r),a=document.createElement("a");a.href=o,a.download=t,document.body.appendChild(a),a.click(),a.remove(),setTimeout(()=>URL.revokeObjectURL(o),4e3)}async function m(t,e){if(p.isNativePlatform()){const r=await f(e);await n.writeFile({path:t,data:r,directory:d.Cache});const o=await n.getUri({path:t,directory:d.Cache});try{await s.share({title:t,url:o.uri,dialogTitle:"تصدير التقرير"})}catch{l(t,e)}return}l(t,e)}const i=t=>String(t??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");function g({title:t,subtitle:e,blocks:r}){return`<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8" />
@@ -23,9 +23,9 @@ import{C as p}from"./index-CbgzDeOk.js";import{F as d,D as l,S as s}from"./index
 </head>
 <body>
 <h1>${i(t)}</h1>
-<div class="sub">${i(o)}</div>
+<div class="sub">${i(e)}</div>
 ${r.join(`
 `)}
 <footer>تم توليد هذا التقرير محلياً من بيانات الصيدلية على هذا الجهاز.</footer>
 </body>
-</html>`}function h(t,o){return`<div class="kpi"><div class="lbl">${i(t)}</div><div class="val">${i(o)}</div></div>`}function u(t,o){const r=`<tr>${t.map(a=>`<th>${i(a)}</th>`).join("")}</tr>`,e=o.map(a=>`<tr>${a.map(n=>`<td>${i(n??"—")}</td>`).join("")}</tr>`).join("");return`<table>${r}${e}</table>`}export{m as e,h as k,x as r,u as t};
+</html>`}function x(t,e){return`<div class="kpi"><div class="lbl">${i(t)}</div><div class="val">${i(e)}</div></div>`}function h(t,e){const r=`<tr>${t.map(a=>`<th>${i(a)}</th>`).join("")}</tr>`,o=e.map(a=>`<tr>${a.map(c=>`<td>${i(c??"—")}</td>`).join("")}</tr>`).join("");return`<table>${r}${o}</table>`}export{g as b,m as e,x as k,h as t};
