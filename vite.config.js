@@ -4,9 +4,17 @@ import { VitePWA } from 'vite-plugin-pwa'
 
 // The Android app and local runs are served from "/". GitHub Pages serves the
 // app from "/pharmacy/": build it with `npm run build:pages`.
-export default defineConfig({
+// `npm run build:android` uses --mode android. Without viewport-fit=cover,
+// Capacitor keeps the page clear of the status and navigation bars.
+const androidHtml = {
+  name: 'android-html',
+  transformIndexHtml: (html) => html.replace(', viewport-fit=cover', ''),
+}
+
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
+    mode === 'android' && androidHtml,
     VitePWA({
       registerType: 'autoUpdate',
       // Dev mode: the plugin stays active so `virtual:pwa-register` resolves,
@@ -40,6 +48,8 @@ export default defineConfig({
         // The icon font is about 4 MB; Workbox skips files over 2 MB by default.
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        // The APK download must reach the network, not the cached index.html.
+        navigateFallbackDenylist: [/\.apk$/],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/.*\.supabase\.co\/.*/i,
@@ -55,4 +65,4 @@ export default defineConfig({
     }),
   ],
   server: { port: 5173 },
-})
+}))
